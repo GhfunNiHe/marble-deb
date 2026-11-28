@@ -162,6 +162,9 @@ jobs:
           - 'KDE Plasma Mobile'
           - 'KDE Plasma'
           - 'GNOME'
+        exclude:
+          - suite: forky
+            desktop: 'Phosh'
     uses: ./.github/workflows/assemble-debian.yml
     with:
       distro_suite: ${{ matrix.suite }}
