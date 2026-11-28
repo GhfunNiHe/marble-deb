@@ -251,7 +251,7 @@ jobs:
               [ -e "$f" ] || continue
               base=$(basename "$f")
               [ "$base" = "SHA256SUMS" ] && continue
-              mv -- "$f" "release/${slug}-${base}"
+              mv -- "$f" "release/${slug}.${base#rootfs.}"
             done
           done
           [ -s release/esp.simg.xz ] \
