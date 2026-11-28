@@ -445,6 +445,8 @@ jobs:
             echo "✓ $LANG_CHOICE is fully covered by the desktop fonts"
             : > /tmp/language-fonts.txt
           fi
+          sudo chroot "$ROOTFS_MOUNT" sh -c \
+            'apt-get install -y $(apt-cache search --names-only "^language-pack-" | cut -d" " -f1)'
           case "$LANG_CHOICE" in
             zh_CN.UTF-8) fc_lang=zh-cn ;;
             zh_TW.UTF-8) fc_lang=zh-tw ;;
