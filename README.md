@@ -184,7 +184,9 @@ ESP 分区标签必须保持为 `esp`，不要只修改 `root_partition` 而忽�
 
 所有设备专用软件包均由 [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages) 构建并发布。具体补丁和版本信息记录在各包的 `debian/changelog` 中。
 
-指纹内核适配覆盖 FPC 1540 和 Goodix 3626。在装有 marble 版 libfprint 和 FPC 后端的 Debian 手机上，`fprintd` 已能识别并占用 FPC 1540；可在本地桌面终端运行 `fprintd-list "$USER"` 查看读头。通过 SSH 访问时，PolicyKit 会检查远程会话权限。实机轻触和松开侧键后，`fprintd` 的 `finger-present` 属性先变为真，再变为假。在已实测的 `fprintd 1.94.5-4+marble2` 上，KDE 选择手指后会显示“当前指纹驱动不支持录入。”录入还缺少原厂 Gatekeeper 的硬件授权，指纹匹配和桌面解锁也尚不可用。Goodix 机型和 Ubuntu 用户态尚未实测。
+Debian 官方软件源提供通用指纹服务 `fprintd`，可用 `sudo apt install fprintd` 安装。项目内核包含 FPC 1540 和 Goodix 3626 的侧键指纹驱动。
+
+在装有 marble 版 `libfprint` 和 `marble-fpc-sensor` 后端的 FPC 1540 手机上，运行 `fprintd-list "$USER"` 可在桌面终端查看读头。实测中，客户端占用读头时，轻触和松开侧键会让 `finger-present` 分别变为真和假。通过 SSH 占用读头受 PolicyKit 权限限制。指纹录入仍缺少原厂 Gatekeeper 的硬件授权，匹配和桌面解锁尚不可用。Goodix 3626 机型和 Ubuntu 用户态仍待实测。
 
 | 软件包 | 作用 | 上游 |
 |---|---|---|

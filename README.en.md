@@ -184,7 +184,9 @@ The ESP partition label must remain `esp`; do not change only `root_partition` w
 
 All device-specific packages are built and published by [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages). Patch and version details are recorded in each package's `debian/changelog`.
 
-Kernel drivers are available for the FPC 1540 and Goodix 3626 sensor variants. On a Debian phone with the marble libfprint and FPC backend packages, `fprintd` can discover and claim the FPC 1540. In a local desktop session, `fprintd-list "$USER"` lists the reader. PolicyKit controls access over SSH. Touching and releasing the side key on the phone changed the `fprintd` property `finger-present` to true and then false. With the tested `fprintd 1.94.5-4+marble2`, selecting a finger in KDE displays “The current fingerprint driver does not support enrollment.” Enrollment still needs hardware authorization from the stock Gatekeeper. Fingerprint matching and desktop unlock are also unavailable. The Goodix variant and the Ubuntu user-space stack still need hardware testing.
+Debian provides the `fprintd` service in its official repositories. Install it with `sudo apt install fprintd`. The marble kernel includes drivers for the FPC 1540 and Goodix 3626 side-mounted sensors.
+
+On an FPC 1540 phone with the marble `libfprint` driver and the `marble-fpc-sensor` backend installed, run `fprintd-list "$USER"` in a local desktop terminal to list the reader. During testing, `finger-present` changed to true on contact and false on release while a client held the reader. PolicyKit restricts claims from SSH sessions. Enrollment still needs hardware authorization from the stock Gatekeeper service. Fingerprint matching and desktop unlock are unavailable. The Goodix 3626 variant and the Ubuntu user-space stack still need hardware testing.
 
 | Package | Purpose | Upstream |
 |---|---|---|
