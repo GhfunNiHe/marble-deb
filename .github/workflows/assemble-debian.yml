@@ -870,26 +870,12 @@ jobs:
             echo
             echo "| | |"
             echo "|---|---|"
-            echo "| suite | \`${{ inputs.distro_suite }}\` |"
             echo "| desktop | \`${{ inputs.desktop }}\` |"
+            echo "| suite | \`${{ inputs.distro_suite }}\` |"
             echo "| hostname | \`${{ inputs.hostname }}\` |"
             echo "| user | \`${{ inputs.username }}\` |"
             echo "| language | \`${{ inputs.language }}\` |"
-            echo "| SSC sensor daemon | \`hexagonrpcd (device release)\` |"
-            if [ -s /tmp/language-fonts.txt ]; then
-              echo "| fonts | \`$(tr -s ' ' < /tmp/language-fonts.txt)\` |"
-            else
-              echo "| fonts | none added (desktop defaults only) |"
-            fi
             echo "| rootfs.simg.7z.001 | sparse ext4 \`${{ inputs.image_size }}\`, root=PARTLABEL=${{ inputs.root_partition }}, 2 GiB volumes |"
             echo "| esp.simg.xz | sparse FAT \`${{ inputs.esp_size }}\`, 4096B logical sectors, LABEL=ESP |"
-            echo "| .debs | \`${{ inputs.deb_repo }}@${{ inputs.deb_release }}\` |"
-            echo
-            echo '```'
-            echo "7z x rootfs.simg.7z.001"
-            echo "xz -d esp.simg.xz"
-            echo "fastboot flash esp   esp.simg"
-            echo "fastboot flash linux rootfs.simg"
-            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

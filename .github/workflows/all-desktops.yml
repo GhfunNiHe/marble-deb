@@ -272,14 +272,14 @@ jobs:
             Full desktop matrix for Xiaomi marble.
             This is an automated pre-release.
 
+            - Desktops: `Phosh`, `KDE Plasma Mobile`, `KDE Plasma`, `GNOME`
             - Debian: `trixie`, `forky`, `sid`
             - Ubuntu: `noble`, `resolute`, `stonking`
-            - Desktops: `Phosh`, `KDE Plasma Mobile`, `KDE Plasma`, `GNOME`
-            - Default user password: `password`
-
-            `rootfs` assets are split 7z volumes; `esp.simg.xz` is shared by all systems and desktops.
-            Flash with `fastboot flash esp esp.simg` after xz decompression,
-            and `fastboot flash linux <rootfs>.simg` after 7z extraction.
+            - Hostname: `marble-debian` (Debian), `marble-ubuntu` (Ubuntu)
+            - User: `${{ inputs.username }}`
+            - Language: `${{ inputs.language }}`
+            - rootfs: sparse ext4 `${{ inputs.image_size }}`, root=PARTLABEL=linux, 2 GiB 7z volumes
+            - esp: sparse FAT `${{ inputs.esp_size }}`, 4096B logical sectors, LABEL=ESP
           files: release/*
           preserve_order: true
           fail_on_unmatched_files: true
