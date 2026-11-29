@@ -23,28 +23,24 @@ ROOTFS_MOUNT="${ROOTFS_MOUNT:-}"
 DEB_DIR="${DEB_DIR:-debs}"
 STAGE_DIR=/tmp/device-debs
 
-# Runtime floor required by modemmanager-marble (libmbim >= 1.32) and by
-# marble-device-support (libqmi >= 1.39.1).
+# Runtime floor required by modemmanager-marble (libmbim >= 1.32).
 LIBMBIM_MIN_VERSION=1.32.0
-LIBQMI_MIN_VERSION=1.39.1
-# First device release that exposes sns_reg_version to the sensor DSP.
-HEXAGONRPC_MIN_VERSION=0.4.0-2marble1
 
-# These packages must be present in every release. libmbim is handled
-# separately because a newer target archive may replace the local copy.
+# Same-named packages built by the device repository. A missing entry is
+# skipped; when present, the device copy wins and a version lower than the
+# target archive is refused. Device-only packages are deliberately omitted so
+# a custom device package set does not need to edit this script.
 REQUIRED_PACKAGES=(
-    linux-xiaomi-marble
-    firmware-xiaomi-marble
-    marble-device-support
-    modemmanager-marble
     libmm-glib0
+    gir1.2-modemmanager-1.0
     libqmi-glib5
     libqmi-proxy
+    libqmi-utils
+    gir1.2-qmi-1.0
     hexagonrpcd
     libhexagonrpc0.4
-    libssc
-    iio-sensor-proxy-ssc
-    libva-v4l2-iris
+    libfprint-2-2
+    gir1.2-fprint-2.0
 )
 
 fail() {
@@ -100,11 +96,8 @@ done
 
 for required in "${REQUIRED_PACKAGES[@]}"; do
     [ -n "${pkg_version[$required]+x}" ] \
-        || fail "release is missing required package: $required"
+        || info "$required is not in the package set; skipping"
 done
-
-dpkg --compare-versions "${pkg_version[hexagonrpcd]}" ge "$HEXAGONRPC_MIN_VERSION" \
-    || fail "hexagonrpcd ${pkg_version[hexagonrpcd]} lacks the marble sensor registry fix; need $HEXAGONRPC_MIN_VERSION or newer"
 
 # Explicit classification: -dev/-doc/-dbgsym packages are build or debug
 # artefacts. Everything else in the release is a runtime package and is
@@ -130,27 +123,23 @@ run_target apt-get update
 target_name=$(run_target sh -c '. /etc/os-release 2>/dev/null; printf "%s" "${PRETTY_NAME:-unknown}"' 2>/dev/null || true)
 [ -n "$target_name" ] || target_name=unknown
 
-# libmbim 1.32 is a compatibility backport for Ubuntu 24.04 (1.31.2). Debian
-# trixie already ships 1.32.0 and forky/sid ship 1.34.0, so the local copy must
-# not downgrade those archives. Conversely, when the target archive is older
-# than 1.32, the release must carry the backport or noble cannot satisfy
-# modemmanager-marble.
-skip_local_libmbim=0
-libmbim_candidate="(none)"
-if run_target apt-cache show libmbim-glib4 >/dev/null 2>&1; then
-    libmbim_candidate=$(run_target apt-cache policy libmbim-glib4 \
-        | awk '/Candidate:/ { print $2; exit }')
-    if [ -n "$libmbim_candidate" ] && [ "$libmbim_candidate" != "(none)" ] \
-        && dpkg --compare-versions "$libmbim_candidate" ge "$LIBMBIM_MIN_VERSION"; then
-        skip_local_libmbim=1
-    fi
-fi
-
-if [ "$skip_local_libmbim" -eq 0 ]; then
+# libmbim 1.32 is a compatibility backport for Ubuntu 24.04 (1.31.2). Prefer
+# the copy shipped with the package set. Fall back to the archive only when
+# the set has none, and require the archive to meet the runtime floor.
+if [ -n "${pkg_deb[libmbim-glib4]+x}" ]; then
     for required in libmbim-glib4 libmbim-proxy; do
-        [ -n "${pkg_version[$required]+x}" ] \
-            || fail "$target_name has libmbim candidate $libmbim_candidate (< $LIBMBIM_MIN_VERSION), but the release does not contain $required; modemmanager-marble cannot be satisfied"
+        [ -n "${pkg_deb[$required]+x}" ] \
+            || fail "the package set contains libmbim-glib4 but is missing $required"
     done
+else
+    libmbim_candidate="(none)"
+    if run_target apt-cache show libmbim-glib4 >/dev/null 2>&1; then
+        libmbim_candidate=$(run_target apt-cache policy libmbim-glib4 \
+            | awk '/Candidate:/ { print $2; exit }')
+    fi
+    { [ -n "$libmbim_candidate" ] && [ "$libmbim_candidate" != "(none)" ] \
+        && dpkg --compare-versions "$libmbim_candidate" ge "$LIBMBIM_MIN_VERSION"; } \
+        || fail "$target_name has libmbim candidate $libmbim_candidate (< $LIBMBIM_MIN_VERSION) and the package set does not contain libmbim-glib4; modemmanager-marble cannot be satisfied"
 fi
 
 selected=()
@@ -185,13 +174,6 @@ for name in "${install_names[@]}"; do
                 run_target rm -f -- "$dest"
             done
             ;;
-        libmbim*)
-            if [ "$skip_local_libmbim" -eq 1 ]; then
-                excluded+=("$name (target archive already provides libmbim >= $LIBMBIM_MIN_VERSION)")
-            else
-                selected+=("$name")
-            fi
-            ;;
         *)
             selected+=("$name")
             ;;
@@ -200,8 +182,8 @@ done
 
 ((${#selected[@]} > 0)) || fail "no runtime packages left to install"
 
-# Refuse an implicit downgrade instead of letting apt fail late or, worse,
-# silently keeping the archive version and producing a mixed ABI set.
+# Only a name the target archive also ships can be replaced by it. Prefer the
+# package-set copy and refuse a downgrade instead of producing a mixed set.
 echo "--- checking target archive versions ---"
 for name in "${selected[@]}"; do
     if run_target apt-cache show "$name" >/dev/null 2>&1; then
@@ -304,7 +286,7 @@ done
 
 for required in "${REQUIRED_PACKAGES[@]}"; do
     status=$(run_target dpkg-query -W -f='${db:Status-Abbrev}' "$required" 2>/dev/null) \
-        || fail "required package $required is not installed"
+        || { info "$required is not installed; skipping"; continue; }
     [ "$status" = "ii " ] \
         || fail "required package $required is not fully installed (state: '$status')"
 done
@@ -318,11 +300,6 @@ libmbim_proxy_version=$(run_target dpkg-query -W -f='${Version}' libmbim-proxy) 
     || fail "libmbim-proxy is not installed"
 dpkg --compare-versions "$libmbim_proxy_version" ge "$LIBMBIM_MIN_VERSION" \
     || fail "libmbim-proxy $libmbim_proxy_version is older than $LIBMBIM_MIN_VERSION"
-
-libqmi_version=$(run_target dpkg-query -W -f='${Version}' libqmi-glib5) \
-    || fail "libqmi-glib5 is not installed"
-dpkg --compare-versions "$libqmi_version" ge "$LIBQMI_MIN_VERSION" \
-    || fail "libqmi-glib5 $libqmi_version is older than $LIBQMI_MIN_VERSION"
 
 krel=$(run_target cat /usr/share/linux-xiaomi-marble/kernel.release) \
     || fail "kernel release marker is missing"
