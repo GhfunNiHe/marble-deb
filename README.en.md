@@ -184,6 +184,8 @@ The ESP partition label must remain `esp`; do not change only `root_partition` w
 
 All device-specific packages are built and published by [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages). Patch and version details are recorded in each package's `debian/changelog`.
 
+Kernel drivers are available for the FPC 1540 and Goodix 3626 sensor variants. On a Debian phone with the marble libfprint and FPC backend packages, `fprintd` can discover and claim the FPC 1540. In a local desktop session, `fprintd-list "$USER"` lists the reader. PolicyKit controls access over SSH. Touching and releasing the side key on the phone changed the `fprintd` property `finger-present` to true and then false. With the tested `fprintd 1.94.5-4+marble2`, selecting a finger in KDE displays “The current fingerprint driver does not support enrollment.” Enrollment still needs hardware authorization from the stock Gatekeeper. Fingerprint matching and desktop unlock are also unavailable. The Goodix variant and the Ubuntu user-space stack still need hardware testing.
+
 | Package | Purpose | Upstream |
 |---|---|---|
 | `linux-redmi-marble` | marble kernel, DTB, kernel modules, and ESP boot payload. | [iLtanaka/linux-marble](https://github.com/iLtanaka/linux-marble) |
@@ -220,6 +222,7 @@ The repository and build process use the following third-party content. All righ
 This project benefits from the following projects and community work:
 
 - **iLtanaka**: mainline marble port, including the kernel, U-Boot, device-support layer, pmaports, firmware packages, and ALT Mobile integration;
-- **ianchb**: reference implementation of the ath11k MAC solution;
+- **LazyBonesLZY** ported the stock fingerprint drivers to Linux 7.2 and mapped the interrupt, reset, and power supplies on marble. Fingerprint Cards AB’s FPC 1540 driver credits Aleksej Makarov and Henrik Tillman. Goodix supplied the 3626 driver, and Wuzhen wrote the Xiaomi fingerprint platform driver. [Driver port](https://github.com/LazyBonesLZY/linux-marble/commit/07d993a17b11f0da3d8d942f228e6ddc20341867) · [Board wiring](https://github.com/LazyBonesLZY/linux-marble/commit/42169ddd1104bbda638547849b4305bfff0b0601) · [Sensor power supplies](https://github.com/LazyBonesLZY/linux-marble/commit/91af1bd833f6c282a8a97b3bced640b84dc3de6e)
+- **ianchb** provided the reference implementation for ath11k MAC configuration. ianchb developed the FPC1553 user-space port for the Xiaomi Pad 6S Pro (sheng). The marble FPC1540 backend uses its QSEECom interface header and Qualcomm’s MINK adaptor. [QSEECom interface](https://github.com/ianchb/xiaomi-sheng-fingerprint/blob/76e7301163b0e708f609c9864b3e5833e9f57402/backend/include/fpc_qtee_compat.h) · [Qualcomm MINK adaptor](https://github.com/qualcomm/minkipc/tree/ce145804d9e994e0a7913f8d224d52e84bce6608/libminkadaptor)
 - **Dylan Van Assche**: SSC backends for `libssc` and `iio-sensor-proxy`;
 - **DebianOnMobile**: Phosh metapackages and mobile integration.

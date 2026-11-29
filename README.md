@@ -184,6 +184,8 @@ ESP 分区标签必须保持为 `esp`，不要只修改 `root_partition` 而忽�
 
 所有设备专用软件包均由 [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages) 构建并发布。具体补丁和版本信息记录在各包的 `debian/changelog` 中。
 
+指纹内核适配覆盖 FPC 1540 和 Goodix 3626。在装有 marble 版 libfprint 和 FPC 后端的 Debian 手机上，`fprintd` 已能识别并占用 FPC 1540；可在本地桌面终端运行 `fprintd-list "$USER"` 查看读头。通过 SSH 访问时，PolicyKit 会检查远程会话权限。实机轻触和松开侧键后，`fprintd` 的 `finger-present` 属性先变为真，再变为假。在已实测的 `fprintd 1.94.5-4+marble2` 上，KDE 选择手指后会显示“当前指纹驱动不支持录入。”录入还缺少原厂 Gatekeeper 的硬件授权，指纹匹配和桌面解锁也尚不可用。Goodix 机型和 Ubuntu 用户态尚未实测。
+
 | 软件包 | 作用 | 上游 |
 |---|---|---|
 | `linux-redmi-marble` | marble 内核、DTB、内核模块与 ESP 启动载荷。 | [iLtanaka/linux-marble](https://github.com/iLtanaka/linux-marble) |
@@ -220,6 +222,7 @@ ESP 分区标签必须保持为 `esp`，不要只修改 `root_partition` 而忽�
 本项目受益于以下项目和社区工作：
 
 - **iLtanaka**：marble 主线移植，包括内核、U-Boot、设备支持层、pmaports、固件包与 ALT Mobile 集成；
-- **ianchb**：ath11k MAC 方案的参考实现；
+- **LazyBonesLZY** 将原厂指纹驱动移植到 Linux 7.2，适配了 marble 的中断、复位和供电。Fingerprint Cards AB 的 FPC 1540 驱动署名 Aleksej Makarov 和 Henrik Tillman。Goodix 提供了 3626 驱动，Wuzhen 编写了小米指纹平台驱动。[驱动移植](https://github.com/LazyBonesLZY/linux-marble/commit/07d993a17b11f0da3d8d942f228e6ddc20341867) · [设备树接线](https://github.com/LazyBonesLZY/linux-marble/commit/42169ddd1104bbda638547849b4305bfff0b0601) · [传感器供电](https://github.com/LazyBonesLZY/linux-marble/commit/91af1bd833f6c282a8a97b3bced640b84dc3de6e)
+- **ianchb** 提供了 ath11k MAC 方案的参考实现。ianchb 在小米平板 6S Pro（sheng，FPC1553）上实现了用户态指纹适配。marble 的 FPC1540 后端复用了其中的 QSEECom 接口头文件和高通的 MINK 适配库。[QSEECom 接口](https://github.com/ianchb/xiaomi-sheng-fingerprint/blob/76e7301163b0e708f609c9864b3e5833e9f57402/backend/include/fpc_qtee_compat.h) · [高通 MINK 适配库](https://github.com/qualcomm/minkipc/tree/ce145804d9e994e0a7913f8d224d52e84bce6608/libminkadaptor)
 - **Dylan Van Assche**：`libssc` 与 `iio-sensor-proxy` 的 SSC 后端；
 - **DebianOnMobile**：Phosh 元包与移动端集成。
