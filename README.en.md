@@ -80,6 +80,7 @@ The following inputs are available when running either workflow through `workflo
 | **extra_deb_urls** | Additional `.deb` download URLs, one per line. | valid `.deb` URL | empty |
 | **publish_release** | Whether to publish a GitHub Release after a successful build. | `true` / `false` | `true` |
 | **extra_packages** | Additional packages appended to the base package set, separated by spaces. | package names | empty |
+| **enable_adbd** | Whether to preinstall and enable early-boot USB ADB debugging (`adbd` over FunctionFS `0x18d1:0x4ee7`). Binds the UDC only in peripheral mode without overriding the Type-C role switch, preserving automatic USB OTG host/peripheral switching. Packaged natively in Debian `trixie`+ and Ubuntu `resolute`+; Ubuntu `noble` (24.04) does not ship `adbd` in its archive (use a newer suite or supply DEBs via `extra_deb_urls`). | `true` / `false` | `false` |
 
 ### Ubuntu Build Notes
 
@@ -94,6 +95,7 @@ The following inputs are available when running either workflow through `workflo
 > - If `ROOTFS_PASSWORD` is not set, the build still runs, but the password falls back to the insecure default value `password`.
 > - `esp_size` must not exceed the device's ESP partition size.
 > - `root_partition` must match the actual GPT partition label. The ESP partition label must remain `esp`, because U-Boot locates the boot partition by that label.
+> - Enable `enable_adbd` only for debugging: Debian/Ubuntu `adbd` runs as `root` without interactive host-key prompts, granting root `adb shell` access over USB.
 
 ---
 

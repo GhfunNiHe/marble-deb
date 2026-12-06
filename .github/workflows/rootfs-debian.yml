@@ -95,6 +95,11 @@ on:
         type: string
         default: ''
 
+      enable_adbd:
+        description: '启用早期 USB ADB 调试（adbd，保留 OTG） / Enable early USB ADB debugging (adbd, preserves OTG)'
+        type: boolean
+        default: false
+
 env:
   ROOTFS_MOUNT: /mnt/rootfs
   ESP_MOUNT: /mnt/rootfs/boot/efi
@@ -732,6 +737,13 @@ jobs:
           CHROOT_EOF
           echo "✓ Services enabled"
 
+      - name: "Configure USB ADB Debugging (adbd)"
+        if: ${{ inputs.enable_adbd }}
+        env:
+          ROOTFS_MOUNT: /mnt/rootfs
+        run: |
+          sh .github/scripts/setup-adbd.sh
+
       - name: "Fix Permissions"
         run: |
           for p in /usr/bin/hexagonrpcd /usr/libexec/iio-sensor-proxy /usr/bin/monitor-sensor /usr/bin/ssccli; do
@@ -869,6 +881,9 @@ jobs:
             echo "| hostname | \`${{ inputs.hostname }}\` |"
             echo "| user | \`${{ inputs.username }}\` |"
             echo "| language | \`${{ inputs.language }}\` |"
+            if [ "${{ inputs.enable_adbd }}" = 'true' ]; then
+              echo "| adbd | \`enabled\` (early USB FunctionFS, OTG preserved) |"
+            fi
             echo "| rootfs.simg.7z.001 | sparse ext4 \`${{ inputs.image_size }}\`, root=PARTLABEL=${{ inputs.root_partition }}, 2 GiB volumes |"
             echo "| esp.simg.xz | sparse FAT \`${{ inputs.esp_size }}\`, 4096B logical sectors, LABEL=ESP |"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -887,11 +902,26 @@ jobs:
         env:
           SUITE: ${{ inputs.distro_suite }}
           DESKTOP: ${{ inputs.desktop }}
+          ENABLE_ADBD: ${{ inputs.enable_adbd }}
         run: |
           slug=$(printf '%s' "$DESKTOP" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\+/-/g; s/-$//')
           stamp=$(date -u +%Y%m%d-%H%M)
           echo "TAG=debian-${SUITE}-${slug}-${stamp}" >> "$GITHUB_ENV"
           echo "TITLE=Debian ${SUITE} · ${DESKTOP} (${stamp:0:4}-${stamp:4:2}-${stamp:6:2} ${stamp:9:2}:${stamp:11:2} UTC)" >> "$GITHUB_ENV"
+          {
+            echo "RELEASE_BODY<<EOF"
+            echo "- Desktop: \`${{ inputs.desktop }}\`"
+            echo "- System: Debian \`${{ inputs.distro_suite }}\`"
+            echo "- Hostname: \`${{ inputs.hostname }}\`"
+            echo "- User: \`${{ inputs.username }}\`"
+            echo "- Language: \`${{ inputs.language }}\`"
+            if [ "$ENABLE_ADBD" = 'true' ]; then
+              echo "- ADB: \`enabled\` (early USB FunctionFS, OTG preserved)"
+            fi
+            echo "- rootfs: sparse ext4 \`${{ inputs.image_size }}\`, root=PARTLABEL=${{ inputs.root_partition }}, 2 GiB 7z volumes"
+            echo "- esp: sparse FAT \`${{ inputs.esp_size }}\`, 4096B logical sectors, LABEL=ESP"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
 
       - name: "Download Artifacts"
         uses: actions/download-artifact@v8
@@ -904,14 +934,7 @@ jobs:
         with:
           tag_name: ${{ env.TAG }}
           name: ${{ env.TITLE }}
-          body: |
-            - Desktop: `${{ inputs.desktop }}`
-            - System: Debian `${{ inputs.distro_suite }}`
-            - Hostname: `${{ inputs.hostname }}`
-            - User: `${{ inputs.username }}`
-            - Language: `${{ inputs.language }}`
-            - rootfs: sparse ext4 `${{ inputs.image_size }}`, root=PARTLABEL=${{ inputs.root_partition }}, 2 GiB 7z volumes
-            - esp: sparse FAT `${{ inputs.esp_size }}`, 4096B logical sectors, LABEL=ESP
+          body: ${{ env.RELEASE_BODY }}
           files: release/*
           fail_on_unmatched_files: true
           overwrite_files: true

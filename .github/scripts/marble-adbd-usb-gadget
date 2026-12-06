@@ -1,0 +1,175 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+#
+# Configure and bind the USB ConfigFS/FunctionFS gadget used by adbd on
+# Xiaomi POCO F5 / Redmi Note 12 Turbo (marble, SM7475).
+#
+# Hardware quirks on marble:
+#   * usb_1 (a600000.usb) routes High-Speed signalling through the modular
+#     NXP PTN3222 eUSB2-to-USB2 repeater (phy_nxp_ptn3222). Load it alongside
+#     libcomposite during early boot so the DWC3 UDC registers promptly.
+#   * usb_1 uses dr_mode = "otg" with role-switch-default-mode = "peripheral",
+#     managed dynamically by the pmic_glink Type-C role switch. Do NOT write to
+#     /sys/class/usb_role/*/role here: forcing "device" would clobber an active
+#     USB OTG host session (e.g. a flash drive or hub plugged in at boot or
+#     across adbd restarts). Instead, read the role state only to avoid
+#     stalling boot when OTG host mode is active, and let DWC3 + udev bind UDC
+#     when peripheral mode becomes active.
+set -eu
+
+CONFIGFS_DIR="/sys/kernel/config/usb_gadget/g1"
+FFS_DIR="/dev/usb-ffs/adb"
+
+is_host_role() {
+	for role_file in /sys/class/usb_role/*/role; do
+		if [ -r "${role_file}" ]; then
+			role="$(tr -d '\r\n ' < "${role_file}" 2>/dev/null || true)"
+			if [ "${role}" = "host" ]; then
+				return 0
+			fi
+		fi
+	done
+	return 1
+}
+
+find_udc() {
+	if [ -n "${ADBD_GADGET_UDC:-}" ]; then
+		if [ -e "/sys/class/udc/${ADBD_GADGET_UDC}" ]; then
+			printf '%s\n' "${ADBD_GADGET_UDC}"
+			return 0
+		fi
+		return 1
+	fi
+	if [ -e /sys/class/udc/a600000.usb ]; then
+		printf 'a600000.usb\n'
+		return 0
+	fi
+	for entry in /sys/class/udc/*; do
+		if [ -e "${entry}" ]; then
+			basename "${entry}"
+			return 0
+		fi
+	done
+	return 1
+}
+
+resolve_serial() {
+	if [ -n "${ADBD_GADGET_SERIAL:-}" ]; then
+		printf '%s\n' "${ADBD_GADGET_SERIAL}"
+		return 0
+	fi
+	for path in /sys/bus/soc/devices/soc0/serial_number /proc/device-tree/serial-number; do
+		if [ -r "${path}" ]; then
+			serial="$(tr -d '\000\r\n ' < "${path}" 2>/dev/null || true)"
+			if [ -n "${serial}" ]; then
+				printf '%s\n' "${serial}"
+				return 0
+			fi
+		fi
+	done
+	printf 'marble\n'
+}
+
+cleanup_gadget() {
+	if [ -f "${CONFIGFS_DIR}/UDC" ]; then
+		cur_udc="$(tr -d '\r\n ' < "${CONFIGFS_DIR}/UDC" 2>/dev/null || true)"
+		if [ -n "${cur_udc}" ]; then
+			printf '\n' > "${CONFIGFS_DIR}/UDC" 2>/dev/null || true
+		fi
+	fi
+	if mountpoint -q "${FFS_DIR}" 2>/dev/null; then
+		umount "${FFS_DIR}" 2>/dev/null || umount -l "${FFS_DIR}" 2>/dev/null || true
+	fi
+	rm -f "${CONFIGFS_DIR}/configs/b.1/f1" "${CONFIGFS_DIR}/configs/c.1/ffs.adb" 2>/dev/null || true
+	rmdir "${CONFIGFS_DIR}/configs/b.1/strings/0x409" 2>/dev/null || true
+	rmdir "${CONFIGFS_DIR}/configs/b.1" 2>/dev/null || true
+	rmdir "${CONFIGFS_DIR}/configs/c.1/strings/0x409" 2>/dev/null || true
+	rmdir "${CONFIGFS_DIR}/configs/c.1" 2>/dev/null || true
+	rmdir "${CONFIGFS_DIR}/functions/ffs.adb" 2>/dev/null || true
+	rmdir "${CONFIGFS_DIR}/strings/0x409" 2>/dev/null || true
+	rmdir "${CONFIGFS_DIR}" 2>/dev/null || true
+}
+
+setup() {
+	if ! mountpoint -q /sys/kernel/config 2>/dev/null; then
+		mount -t configfs configfs /sys/kernel/config
+	fi
+
+	# Load the eUSB2 repeater PHY and ConfigFS composite gadget modules early.
+	modprobe phy_nxp_ptn3222 2>/dev/null || true
+	modprobe libcomposite 2>/dev/null || true
+
+	# Wait up to 15s for a600000.usb in peripheral mode, but do not stall boot
+	# if pmic_glink has placed the controller into OTG host mode.
+	i=0
+	while ! find_udc >/dev/null 2>&1 && ! is_host_role; do
+		i=$((i + 1))
+		if [ "${i}" -ge 150 ]; then
+			echo "marble-adbd-usb-gadget: no UDC in /sys/class/udc after 15s; continuing with FunctionFS setup" >&2
+			break
+		fi
+		sleep 0.1
+	done
+
+	cleanup_gadget
+
+	mkdir -p "${CONFIGFS_DIR}"
+	printf '0x18d1\n' > "${CONFIGFS_DIR}/idVendor"
+	printf '0x4ee7\n' > "${CONFIGFS_DIR}/idProduct"
+	printf '0x0200\n' > "${CONFIGFS_DIR}/bcdUSB"
+
+	mkdir -p "${CONFIGFS_DIR}/strings/0x409"
+	printf 'Xiaomi\n' > "${CONFIGFS_DIR}/strings/0x409/manufacturer"
+	printf 'POCO F5 / Redmi Note 12 Turbo\n' > "${CONFIGFS_DIR}/strings/0x409/product"
+	resolve_serial > "${CONFIGFS_DIR}/strings/0x409/serialnumber"
+
+	mkdir -p "${CONFIGFS_DIR}/configs/b.1/strings/0x409"
+	printf 'adb\n' > "${CONFIGFS_DIR}/configs/b.1/strings/0x409/configuration"
+	printf '500\n' > "${CONFIGFS_DIR}/configs/b.1/MaxPower"
+
+	mkdir -p "${CONFIGFS_DIR}/functions/ffs.adb"
+	ln -s "${CONFIGFS_DIR}/functions/ffs.adb" "${CONFIGFS_DIR}/configs/b.1/f1"
+
+	mkdir -p "${FFS_DIR}"
+	mount -t functionfs adb "${FFS_DIR}"
+}
+
+activate() {
+	[ -d "${CONFIGFS_DIR}" ] || return 0
+
+	i=0
+	while [ ! -e "${FFS_DIR}/ep1" ]; do
+		i=$((i + 1))
+		if [ "${i}" -ge 50 ]; then
+			return 0
+		fi
+		sleep 0.1
+	done
+
+	cur_udc="$(tr -d '\r\n ' < "${CONFIGFS_DIR}/UDC" 2>/dev/null || true)"
+	if [ -n "${cur_udc}" ]; then
+		return 0
+	fi
+
+	if udc="$(find_udc)"; then
+		printf '%s\n' "${udc}" > "${CONFIGFS_DIR}/UDC"
+	elif is_host_role; then
+		echo "marble-adbd-usb-gadget: USB controller in host mode (OTG); deferring UDC bind" >&2
+	else
+		echo "marble-adbd-usb-gadget: no UDC available yet; deferring UDC bind to udev" >&2
+	fi
+}
+
+reset() {
+	cleanup_gadget
+}
+
+case "${1:-}" in
+	setup) setup ;;
+	activate) activate ;;
+	reset) reset ;;
+	*)
+		echo "Usage: $0 {setup|activate|reset}" >&2
+		exit 1
+		;;
+esac
