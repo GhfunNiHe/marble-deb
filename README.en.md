@@ -62,7 +62,7 @@ The rootfs artifact also contains `SHA256SUMS`, which can be used to verify imag
 
 ## Advanced Configuration
 
-The following inputs are available when running either workflow through `workflow_dispatch`. Both workflows take the same inputs; the Default column lists **Debian / Ubuntu** values.
+The following inputs are available when running either workflow through `workflow_dispatch`. Both workflows share most inputs (`fxxk_snap` is Ubuntu-only); the Default column lists **Debian / Ubuntu** values.
 
 | Parameter | Description | Options | Default (Debian / Ubuntu) |
 |---|---|---|---|
@@ -81,10 +81,11 @@ The following inputs are available when running either workflow through `workflo
 | **publish_release** | Whether to publish a GitHub Release after a successful build. | `true` / `false` | `true` |
 | **extra_packages** | Additional packages appended to the base package set, separated by spaces. | package names | empty |
 | **enable_adbd** | Whether to preinstall and enable early-boot USB ADB debugging (`adbd` over FunctionFS `0x18d1:0x4ee7`). Binds the UDC only in peripheral mode without overriding the Type-C role switch, preserving automatic USB OTG host/peripheral switching. Packaged natively in Debian `trixie`+ and Ubuntu `resolute`+; Ubuntu `noble` (24.04) does not ship `adbd` in its archive (use a newer suite or supply DEBs via `extra_deb_urls`). | `true` / `false` | `false` |
+| **fxxk_snap** | Ubuntu only: whether to block and purge `snapd` and install the deb Firefox from the mozillateam PPA. When disabled, the PPA is not added, Firefox is not installed, and `snapd` is neither blocked nor purged. | `true` / `false` | — / `true` |
 
 ### Ubuntu Build Notes
 
-- arm64 packages come from `main`, `restricted`, `universe`, and `multiverse` on `ports.ubuntu.com`. Ubuntu's official Firefox is a snap, so the build installs the deb from the mozillateam PPA and purges `snapd` afterwards; if that PPA lacks a build for the current architecture, the Firefox failure is only a warning and does not abort the build.
+- arm64 packages come from `main`, `restricted`, `universe`, and `multiverse` on `ports.ubuntu.com`. Ubuntu's official Firefox is a snap; with `fxxk_snap` enabled (the default) the build blocks `snapd`, installs the deb from the mozillateam PPA, and purges `snapd` afterwards. If that PPA lacks a build for the current architecture, the Firefox failure is only a warning and does not abort the build. When `fxxk_snap` is disabled, the PPA is not added, Firefox is not installed, and `snapd` is neither blocked nor purged.
 - `KDE Plasma` maps to the official Plasma meta-package `kde-plasma-desktop`, not Kubuntu's meta-package; `KDE Plasma Mobile` and `Phosh` are separate options, matching Debian.
 - The Phosh greeter depends on the suite: `noble` uses `phog` (the archive has no `phrog`), while `resolute`/`stonking` use `phrog` plus `squeekboard`. Both are started by `greetd` without `initial_session`, so `autologin` has no effect under Phosh.
 - Virtual keyboard: `noble` (Plasma 5.27) uses `maliit-keyboard`, and `resolute`/`stonking` (Plasma 6.6+) use `plasma-keyboard`. Plasma and Plasma Mobile use SDDM on all suites.

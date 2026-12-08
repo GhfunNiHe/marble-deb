@@ -62,7 +62,7 @@ rootfs 产物中还包含 `SHA256SUMS`，可以在刷机前校验镜像完整性
 
 ## 高级配置
 
-通过 `workflow_dispatch` 运行任一工作流时使用以下参数。两个工作流的参数相同，下表的「默认值」按 **Debian / Ubuntu** 顺序列出。
+通过 `workflow_dispatch` 运行任一工作流时使用以下参数。两个工作流共享大部分参数（`fxxk_snap` 仅适用于 Ubuntu），下表的「默认值」按 **Debian / Ubuntu** 顺序列出。
 
 | 参数 | 说明 | 可选值 | 默认值（Debian / Ubuntu） |
 |---|---|---|---|
@@ -81,10 +81,11 @@ rootfs 产物中还包含 `SHA256SUMS`，可以在刷机前校验镜像完整性
 | **publish_release** | 构建成功后是否发布 GitHub Release。 | `true` / `false` | `true` |
 | **extra_packages** | 追加安装到基础软件包集合中的软件包，以空格分隔。 | 软件包名称 | 空 |
 | **enable_adbd** | 是否安装并启用早期启动的 USB ADB 调试服务（`adbd`，FunctionFS `0x18d1:0x4ee7`）。仅在 USB 外设模式下绑定 UDC，不写入 Type-C 角色开关，完整保留 USB OTG 主机模式自动切换。Debian `trixie` 及更新版本、Ubuntu `resolute` 及更新版本官方源原生提供 `adbd`；Ubuntu `noble`（24.04）官方源不含该包（需使用更新版本或通过 `extra_deb_urls` 提供）。 | `true` / `false` | `false` |
+| **fxxk_snap** | 仅 Ubuntu：是否阻止并清除 `snapd`，并从 mozillateam PPA 安装 deb 版 Firefox。关闭时不添加该 PPA、不安装 Firefox，也不阻止或清除 `snapd`。 | `true` / `false` | — / `true` |
 
 ### Ubuntu 构建说明
 
-- arm64 软件包来自 `ports.ubuntu.com` 的 `main`、`restricted`、`universe`、`multiverse`。Ubuntu 官方 Firefox 是 snap 封装，构建改为从 mozillateam PPA 安装 deb 版，并在最后清除 `snapd`；若该 PPA 缺少当前架构的构建，Firefox 安装失败只告警，不会中断构建。
+- arm64 软件包来自 `ports.ubuntu.com` 的 `main`、`restricted`、`universe`、`multiverse`。Ubuntu 官方 Firefox 是 snap 封装，`fxxk_snap`（默认开启）会阻止 `snapd`、从 mozillateam PPA 安装 deb 版 Firefox，并在最后清除 `snapd`；若该 PPA 缺少当前架构的构建，Firefox 安装失败只告警，不会中断构建。关闭 `fxxk_snap` 时不添加该 PPA、不安装 Firefox，也不阻止或清除 `snapd`。
 - `KDE Plasma` 对应官方 Plasma 的 `kde-plasma-desktop`，不使用 Kubuntu 元包；`KDE Plasma Mobile` 与 `Phosh` 和 Debian 一样是独立选项。
 - Phosh 的登录器按套件分流：`noble` 使用 `phog`（archive 中没有 `phrog`），`resolute`/`stonking` 使用 `phrog` 与 `squeekboard`。两者都由 `greetd` 启动，且不写 `initial_session`，因此 Phosh 下 `autologin` 不生效。
 - 虚拟键盘：`noble`（Plasma 5.27）使用 `maliit-keyboard`，`resolute`/`stonking`（Plasma 6.6+）使用 `plasma-keyboard`。Plasma 与 Plasma Mobile 在各套件中都使用 SDDM。

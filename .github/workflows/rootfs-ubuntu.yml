@@ -100,6 +100,11 @@ on:
         type: boolean
         default: false
 
+      fxxk_snap:
+        description: 'Fxxk Snap（阻止 snapd，并安装 deb 版 Firefox） / Fxxk Snap (block snapd and install deb Firefox)'
+        type: boolean
+        default: true
+
 env:
   ROOTFS_MOUNT: /mnt/rootfs
   ESP_MOUNT: /mnt/rootfs/boot/efi
@@ -321,6 +326,11 @@ jobs:
           deb http://ports.ubuntu.com/ubuntu-ports/ ${SUITE}-updates main restricted universe multiverse
           deb http://ports.ubuntu.com/ubuntu-ports/ ${SUITE}-security main restricted universe multiverse
           SOURCES
+          echo "✓ APT sources configured"
+
+      - name: "Configure Firefox PPA & Block Snap"
+        if: ${{ inputs.fxxk_snap }}
+        run: |
           # Ubuntu's firefox is a snap stub; take the native deb from this PPA.
           sudo chroot "$ROOTFS_MOUNT" bash -c "
             apt-get update
@@ -337,7 +347,7 @@ jobs:
           Pin: release *
           Pin-Priority: -1
           PIN
-          echo "✓ APT sources configured, snapd blocked"
+          echo "✓ Firefox PPA configured, snapd blocked"
 
       # ----------------------------------------------------------------
       # Packages
@@ -511,8 +521,6 @@ jobs:
           sudo chroot "$ROOTFS_MOUNT" apt-get install -y \
             gnome-shell gnome-session gnome-terminal ubuntu-session \
             gdm3 gnome-control-center gnome-backgrounds
-          sudo chroot "$ROOTFS_MOUNT" apt-get install -y firefox \
-            || echo "::warning::firefox not installed (snap is blocked, PPA may lack this arch)"
           echo "✓ GNOME installed"
 
       - name: "Install Phosh"
@@ -528,8 +536,6 @@ jobs:
           sudo chroot "$ROOTFS_MOUNT" apt-get install -y \
             phosh-core phosh-mobile-settings gnome-terminal \
             gnome-calls chatty mmsd-tng gnome-contacts greetd "$greeter"
-          sudo chroot "$ROOTFS_MOUNT" apt-get install -y firefox \
-            || echo "::warning::firefox not installed (snap is blocked, PPA may lack this arch)"
           echo "✓ Phosh installed ($greeter)"
 
       - name: "Install KDE Plasma Mobile"
@@ -548,8 +554,6 @@ jobs:
             sddm konsole pipewire-alsa "$keyboard"
           # Drop the desktop System Settings; plasma-settings is the mobile one.
           sudo chroot "$ROOTFS_MOUNT" apt-get purge -y systemsettings
-          sudo chroot "$ROOTFS_MOUNT" apt-get install -y firefox \
-            || echo "::warning::firefox not installed (snap is blocked, PPA may lack this arch)"
           echo "✓ KDE Plasma Mobile installed"
 
       - name: "Install KDE Plasma"
@@ -564,11 +568,17 @@ jobs:
           fi
           sudo chroot "$ROOTFS_MOUNT" apt-get install -y \
             kde-plasma-desktop plasma-nm sddm konsole pipewire-alsa "$keyboard"
-          sudo chroot "$ROOTFS_MOUNT" apt-get install -y firefox \
-            || echo "::warning::firefox not installed (snap is blocked, PPA may lack this arch)"
           echo "✓ KDE Plasma installed"
 
+      - name: "Install Firefox"
+        if: ${{ inputs.fxxk_snap && inputs.desktop != 'server' }}
+        run: |
+          sudo chroot "$ROOTFS_MOUNT" apt-get update
+          sudo chroot "$ROOTFS_MOUNT" apt-get install -y firefox \
+            || echo "::warning::firefox not installed (snap is blocked, PPA may lack this arch)"
+
       - name: "Purge Snap"
+        if: ${{ inputs.fxxk_snap }}
         run: |
           sudo chroot "$ROOTFS_MOUNT" apt-get purge -y snapd 2>/dev/null || true
           sudo rm -rf "$ROOTFS_MOUNT/var/lib/snapd" "$ROOTFS_MOUNT/snap" "$ROOTFS_MOUNT/var/snap"
