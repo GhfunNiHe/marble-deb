@@ -17,7 +17,7 @@
 
 本项目使用 **GitHub Actions**，为 **小米 POCO F5 / Redmi Note 12 Turbo（marble，高通 SM7475）** 组装 **Debian** 或 **Ubuntu** arm64 的 rootfs 与 ESP 镜像。两套系统使用相同的设备 `.deb`、分区布局与刷机流程，仅发行版与桌面环境不同。
 
-仓库只负责组装系统镜像，不包含设备源码。内核、设备支持层、网络与传感器组件、固件等全部以 `.deb` 形式从 [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages) 的 Release 获取。
+仓库负责组装系统镜像，并在 Ubuntu 24.04 arm64 环境中为所选发行版回移植 libcamera 补丁。内核、设备支持层、网络与传感器组件、固件等全部以 `.deb` 形式从 [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages) 的 Release 获取。
 
 构建完成后会生成 Android sparse 镜像：
 
@@ -82,6 +82,24 @@ rootfs 产物中还包含 `SHA256SUMS`，可以在刷机前校验镜像完整性
 | **extra_packages** | 追加安装到基础软件包集合中的软件包，以空格分隔。 | 软件包名称 | 空 |
 | **enable_adbd** | 是否安装并启用早期启动的 USB ADB 调试服务（`adbd`，FunctionFS `0x18d1:0x4ee7`）。仅在 USB 外设模式下绑定 UDC，不写入 Type-C 角色开关，完整保留 USB OTG 主机模式自动切换。Debian `trixie` 及更新版本、Ubuntu `resolute` 及更新版本官方源原生提供 `adbd`；Ubuntu `noble`（24.04）官方源不含该包（需使用更新版本或通过 `extra_deb_urls` 提供）。 | `true` / `false` | `false` |
 | **fxxk_snap** | 仅 Ubuntu：是否阻止并清除 `snapd`，并从 mozillateam PPA 安装 deb 版 Firefox。关闭时不添加该 PPA、不安装 Firefox，也不阻止或清除 `snapd`。 | `true` / `false` | — / `true` |
+
+### libcamera 回移植
+
+两套镜像 CI 共用 libcamera 构建步骤，始终在 Ubuntu 24.04 arm64 上编译。源码来自所选发行版的原生源码包，保留该版本的 SONAME 和标准包名；运行库、IPA、GStreamer 插件及工具作为同一套包安装。[源码清单](.github/libcamera/sources.json) 固定源码描述文件及其 SHA-256，描述文件中的校验值继续约束源码归档和发行版补丁。
+
+| 发行版 | 源码包版本 |
+| --- | --- |
+| Debian Trixie | 0.4.0-7 |
+| Debian Forky | 0.7.2-1 |
+| Debian Sid | 0.8.0-4 |
+| Ubuntu Noble | 0.2.0-3fakesync1build6 |
+| Ubuntu Resolute / Stonking | 0.7.0-1ubuntu2 |
+
+四摄的增益及静态属性适配参考 [dianqk/nixos-android-devices](https://github.com/dianqk/nixos-android-devices)，并按 marble 内核修正 GC02M1 增益档位和测试图案编号。各源码版本使用适用的补丁序列，已有上游支持不重复添加。产物版本追加 +marble1，缓存按发行版、源码清单、补丁及脚本区分；目标软件源版本更高时，安装检查会拒绝降级。
+
+Noble 0.2.0 的这批回移只补传感器和链路处理，仍没有 simple 软件 ISP，不能据此视为已经支持四摄彩色预览。其他版本的实际取景、自动曝光和画质仍需真机验证。统一构建不生成绑定 Ubuntu 24.04 Python ABI 的 Python 包，也不构建 Qt 取景工具；镜像保留命令行 cam 和标准运行时。
+
+[Check libcamera backports](.github/workflows/libcamera.yml) 在 Ubuntu 24.04 构建六套包，再在对应发行版容器中检查依赖安装、GStreamer 加载、IPA 签名和包状态。镜像工作流在桌面安装后再次检查，防止依赖解析把回移包换回原版。
 
 ### Ubuntu 构建说明
 

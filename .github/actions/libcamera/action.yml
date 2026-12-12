@@ -1,0 +1,58 @@
+name: Build libcamera backport
+description: Backport the selected distribution source on Ubuntu 24.04 arm64
+inputs:
+  target:
+    description: Distribution and suite, such as debian-trixie
+    required: true
+outputs:
+  version:
+    description: Expected libcamera package version
+    value: ${{ steps.source.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - name: Resolve distribution source
+      id: source
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        python3 - "$TARGET" >> "$GITHUB_OUTPUT" <<'PYTHON'
+        import json, sys
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('prepare', '.github/libcamera/prepare.py')
+        prepare = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(prepare)
+        sources = json.load(open('.github/libcamera/sources.json'))
+        print('version=' + sources[sys.argv[1]]['version'] + prepare.REVISION)
+        PYTHON
+    - name: Restore libcamera packages
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: .libcamera-debs
+        key: libcamera-ubuntu-24.04-arm64-${{ inputs.target }}-${{ hashFiles('.github/libcamera/**', '.github/actions/libcamera/action.yml') }}
+    - name: Build distribution libcamera packages
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        sudo apt-get update
+        sudo xargs -a .github/libcamera/build-depends.txt apt-get install -y --no-install-recommends
+        sh .github/libcamera/build.sh "$TARGET" .libcamera-debs "$GITHUB_WORKSPACE/.libcamera-build"
+        rm -rf "$GITHUB_WORKSPACE/.libcamera-build"
+    - name: Add libcamera packages to package set
+      shell: bash
+      run: |
+        mkdir -p debs
+        for deb in debs/*.deb; do
+          [ -e "$deb" ] || continue
+          source=$(dpkg-deb -f "$deb" Source)
+          case "$source" in
+            libcamera|libcamera\ *)
+              echo '::error::Remove libcamera from the device/extra DEBs; CI builds the selected distribution source.'
+              exit 1 ;;
+          esac
+        done
+        cp .libcamera-debs/*.deb debs/

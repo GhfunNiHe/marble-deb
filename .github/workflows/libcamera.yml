@@ -1,0 +1,53 @@
+name: Check libcamera backports
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/libcamera/**'
+      - '.github/actions/libcamera/**'
+      - '.github/workflows/libcamera.yml'
+      - '.github/workflows/rootfs-*.yml'
+  pull_request:
+    paths:
+      - '.github/libcamera/**'
+      - '.github/actions/libcamera/**'
+      - '.github/workflows/libcamera.yml'
+      - '.github/workflows/rootfs-*.yml'
+jobs:
+  build-and-install:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: debian-trixie
+            image: debian:trixie
+          - target: debian-forky
+            image: debian:forky
+          - target: debian-sid
+            image: debian:sid
+          - target: ubuntu-noble
+            image: ubuntu:noble
+          - target: ubuntu-resolute
+            image: ubuntu:resolute
+          - target: ubuntu-stonking
+            image: ubuntu:stonking
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/libcamera
+        id: libcamera
+        with:
+          target: ${{ matrix.target }}
+      - name: Install with the distribution camera stack
+        env:
+          IMAGE: ${{ matrix.image }}
+          VERSION: ${{ steps.libcamera.outputs.version }}
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/workspace:ro" \
+            -e EXPECTED_VERSION="$VERSION" "$IMAGE" sh -ec '
+              apt-get update
+              apt-get install -y --no-install-recommends libspa-0.2-libcamera
+              apt-get install -y --no-remove /workspace/.libcamera-debs/*.deb gstreamer1.0-tools
+              sh /workspace/.github/libcamera/verify.sh "$EXPECTED_VERSION" /var/cache/libcamera-test
+            '

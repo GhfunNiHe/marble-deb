@@ -17,7 +17,7 @@
 
 This repository uses **GitHub Actions** to assemble **Debian** or **Ubuntu** arm64 rootfs and ESP images for the **Xiaomi POCO F5 / Redmi Note 12 Turbo (marble, Qualcomm SM7475)**. Both systems share the same device `.deb` packages, partition layout, and flashing procedure; only the distribution and desktop environment differ.
 
-The repository only assembles system images and contains no device source code. The kernel, device-support layer, networking and sensor components, firmware, and other device-specific packages are all obtained as `.deb` files from releases of [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages).
+The repository assembles system images and backports libcamera for the selected distribution on Ubuntu 24.04 arm64. The kernel, device-support layer, networking and sensor components, firmware, and other device-specific packages are all obtained as `.deb` files from releases of [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages).
 
 Each build produces Android sparse images:
 
@@ -82,6 +82,24 @@ The following inputs are available when running either workflow through `workflo
 | **extra_packages** | Additional packages appended to the base package set, separated by spaces. | package names | empty |
 | **enable_adbd** | Whether to preinstall and enable early-boot USB ADB debugging (`adbd` over FunctionFS `0x18d1:0x4ee7`). Binds the UDC only in peripheral mode without overriding the Type-C role switch, preserving automatic USB OTG host/peripheral switching. Packaged natively in Debian `trixie`+ and Ubuntu `resolute`+; Ubuntu `noble` (24.04) does not ship `adbd` in its archive (use a newer suite or supply DEBs via `extra_deb_urls`). | `true` / `false` | `false` |
 | **fxxk_snap** | Ubuntu only: whether to block and purge `snapd` and install the deb Firefox from the mozillateam PPA. When disabled, the PPA is not added, Firefox is not installed, and `snapd` is neither blocked nor purged. | `true` / `false` | — / `true` |
+
+### libcamera Backports
+
+Both image workflows build libcamera on Ubuntu 24.04 arm64 from the selected distribution's source package, preserving its SONAME and standard package names. The library, IPA, GStreamer plugin and command-line tools are installed together. The [source manifest](.github/libcamera/sources.json) locks source descriptors with SHA-256; each descriptor also locks the source archives and distribution patches.
+
+| Distribution | Source package |
+| --- | --- |
+| Debian Trixie | 0.4.0-7 |
+| Debian Forky | 0.7.2-1 |
+| Debian Sid | 0.8.0-4 |
+| Ubuntu Noble | 0.2.0-3fakesync1build6 |
+| Ubuntu Resolute / Stonking | 0.7.0-1ubuntu2 |
+
+Sensor gain and property patches draw on [dianqk/nixos-android-devices](https://github.com/dianqk/nixos-android-devices), with GC02M1 gain steps and test-pattern indices adjusted for the marble kernel. Each source version selects applicable patches without duplicating upstream support. Packages append +marble1 to the distribution version. Cache keys include the distribution, manifest, patches and scripts; installation refuses a downgrade if the archive has moved ahead.
+
+Noble 0.2.0 receives sensor and link fixes only: it still lacks the simple software ISP needed for four-camera colour preview. Capture, exposure behaviour and image quality require hardware validation on other suites too. Host Python bindings and Qt viewers are excluded from this shared build; the standard runtime and command-line cam are included.
+
+[Check libcamera backports](.github/workflows/libcamera.yml) builds all six sets on Ubuntu 24.04 and checks dependencies, GStreamer loading, IPA signatures and package state in each target distribution. Image workflows repeat verification after desktop installation to detect replacement by archive packages.
 
 ### Ubuntu Build Notes
 

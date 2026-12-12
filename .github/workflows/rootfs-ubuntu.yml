@@ -234,6 +234,12 @@ jobs:
           ls -lh debs
           echo "✓ Extra .debs downloaded"
 
+      - name: "Backport Libcamera (Ubuntu 24.04)"
+        id: libcamera
+        uses: ./.github/actions/libcamera
+        with:
+          target: ubuntu-${{ inputs.distro_suite }}
+
       - name: "Summarize Package Set"
         run: |
           echo "  packages to install into the rootfs:"
@@ -360,7 +366,7 @@ jobs:
             sudo vim nano wget curl rsync less
             openssh-server wpasupplicant dbus
             ca-certificates chrony iw lm-sensors wireless-regdb
-            net-tools iproute2 usbutils kmod e2fsprogs dosfstools util-linux
+            net-tools iproute2 usbutils kmod e2fsprogs dosfstools util-linux gstreamer1.0-tools
             bluez zram-tools feedbackd qrtr-tools rmtfs tqftpserv
             libglib2.0-0t64 libprotobuf-c1 libqmi-glib5 libmbim-glib4 libyaml-0-2"
           sudo chroot "$ROOTFS_MOUNT" apt-get install -y $pkgs ${{ inputs.extra_packages }}
@@ -722,6 +728,13 @@ jobs:
           sudo test -s "$ROOTFS_MOUNT"/usr/share/linux-xiaomi-marble/kernel.release \
             || echo "::warning::kernel.release marker missing"
           echo "✓ RootFS sanity check passed"
+
+      - name: "Verify Libcamera Backport"
+        env:
+          LIBCAMERA_VERSION: ${{ steps.libcamera.outputs.version }}
+        run: |
+          sudo chroot "$ROOTFS_MOUNT" sh -s -- "$LIBCAMERA_VERSION" /var/cache/marble-libcamera < .github/libcamera/verify.sh
+          sudo rm -rf "$ROOTFS_MOUNT/var/cache/marble-libcamera"
 
       - name: "Clean Up"
         run: |
