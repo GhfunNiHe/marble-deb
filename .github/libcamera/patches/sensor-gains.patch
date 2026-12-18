@@ -18,7 +18,7 @@ Forwarded: no
  
  #include <cmath>
  #include <limits>
-@@ -334,6 +336,64 @@
+@@ -334,6 +336,69 @@
   */
  
  #ifndef __DOXYGEN__
@@ -26,6 +26,11 @@ Forwarded: no
 +class CameraSensorHelperGc02m1 : public CameraSensorHelper
 +{
 +public:
++	CameraSensorHelperGc02m1()
++	{
++		blackLevel_ = 4096;
++	}
++
 +	uint32_t gainCode(double gain) const override
 +	{
 +		/* The kernel control is a register index, not gain in Q10. */

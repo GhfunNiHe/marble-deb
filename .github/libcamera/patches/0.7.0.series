@@ -1,3 +1,6 @@
 sensor-gains.patch
 sensor-properties.patch
 simple-refresh-links.patch
+soft-simple-unity-gain.patch
+soft-simple-gain-steps.patch
+sensor-ccm-simple.patch

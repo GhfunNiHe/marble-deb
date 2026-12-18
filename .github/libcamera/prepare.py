@@ -10,8 +10,14 @@ import sys
 import urllib.request
 
 ASSETS = Path(__file__).resolve().parent
-REVISION = "+marble2"
+REVISION = "+marble4"
 PATCH_SOURCE = "https://github.com/dianqk/nixos-android-devices/commit/865fb12ddfb0aaa1496a9c479be7e017df3aac9c"
+TUNING_SENSORS = {
+    "gc02m1": "marble_ofilm_gc02m1_macro_i",
+    "imx355": "marble_ofilm_imx355_ultra_i",
+    "ov64b40": "marble_ofilm_ov64b40_wide_i",
+    "s5k3p9": "marble_sunny_s5k3p9sp04_front_i",
+}
 
 
 def download(url, path, digest):
@@ -31,7 +37,7 @@ def verify_sensor_metadata(source, upstream):
     expected_modes = {
         "gc02m1": [],
         "ov64b40": [("Off", 0), ("ColorBars", 1), ("ColorBarsFadeToGray", 2)],
-        "s5k3p9": [("Off", 0), ("SolidColor", 1), ("ColorBars", 2),
+        "s5k3p9": [("Off", 0), ("ColorBars", 1), ("SolidColor", 2),
                     ("ColorBarsFadeToGray", 3), ("Pn9", 4)],
     }
     blocks = {}
@@ -83,6 +89,110 @@ def verify_sensor_metadata(source, upstream):
                     raise RuntimeError(f"{sensor} {field} must be two frames")
 
 
+def estimate_cct(rgb):
+    red, green, blue = rgb
+    x = -0.14282 * red + 1.54924 * green - 0.95641 * blue
+    y = -0.32466 * red + 1.57837 * green - 0.73191 * blue
+    z = -0.68202 * red + 0.77073 * green + 0.56332 * blue
+    total = x + y + z
+    x /= total
+    y /= total
+    n = (x - 0.3320) / (0.1858 - y)
+    return int(449 * n * n * n + 3525 * n * n + 6823.3 * n + 5520.33)
+
+
+def map_colour_temperature(temperature, anchors):
+    for (low, mapped_low), (high, mapped_high) in zip(anchors, anchors[1:]):
+        if low <= temperature <= high:
+            weight = (temperature - low) / (high - low)
+            return int(mapped_low + weight * (mapped_high - mapped_low))
+    raise RuntimeError(f"CCM boundary {temperature} K is outside the measured AWB references")
+
+
+def generate_sensor_tuning(source, upstream):
+    if upstream == "0.4.0":
+        tuning_dir = source / "src/ipa/simple/data"
+        # This IPA uses Lut, predating Adjust and CCM. Preserve its algorithm
+        # list while moving the existing IMX355 black level into libcamera.
+        tuning = (tuning_dir / "uncalibrated.yaml").read_text()
+        marker = "  - BlackLevel:\n"
+        if tuning.count(marker) != 1:
+            raise RuntimeError("Unexpected simple IPA black-level configuration")
+        (tuning_dir / "imx355.yaml").write_text(
+            tuning.replace(marker, marker + "      blackLevel: 4096\n", 1))
+        return {}
+
+    if upstream.startswith("0.7."):
+        tuning_dir = source / "src/ipa/simple/data"
+    elif upstream == "0.8.0":
+        tuning_dir = source / "src/ipa/softisp/data"
+    else:
+        return {}
+
+    tuning_data = json.loads((ASSETS / "data/decoded-matrices.json").read_text())
+    if set(tuning_data) != set(TUNING_SENSORS):
+        raise RuntimeError("The stock CCM source must contain all four Marble sensors")
+
+    source_hashes = {}
+    for sensor, module in TUNING_SENSORS.items():
+        entry = tuning_data[sensor]
+        if entry.get("module") != module:
+            raise RuntimeError(f"Unexpected stock module for {sensor}: {entry.get('module')}")
+        refs = entry.get("refs", [])
+        matrices = entry.get("matrices", [])
+        ranges = entry.get("ranges", [])
+        if (len(refs) != 5 or len(matrices) != 5 or len(ranges) != 5
+                or any(len(matrix) != 9 for matrix in matrices)):
+            raise RuntimeError(f"Incomplete stock CCM data for {sensor}")
+
+        # Raw R/G and B/G references are D75, D65, D50, A and Horizon.
+        # Match libipa/colours.cpp and the inverse gains in simple/softisp AWB.
+        temperatures = [estimate_cct((red, 1.0, blue)) for red, blue in refs]
+        if not all(left > right for left, right in zip(temperatures, temperatures[1:])):
+            raise RuntimeError(f"Converted AWB references are not monotonic for {sensor}: {temperatures}")
+        anchors = sorted(zip((7500, 6500, 5000, 2850, 2300), temperatures))
+
+        # Chromatix blends between current.end and next.start, with constant
+        # matrices inside each range. Keep those plateaus in the IPA CT domain.
+        # See CamX IQSettingUtils::GetIndexPtTrigger().
+        points = []
+        for index in range(len(matrices) - 1):
+            low, high = ranges[index][1], ranges[index + 1][0]
+            if low >= high:
+                raise RuntimeError(f"Overlapping CCM trigger ranges for {sensor}")
+            points += [
+                (map_colour_temperature(low, anchors), matrices[index]),
+                (map_colour_temperature(high, anchors), matrices[index + 1]),
+            ]
+        if not all(left[0] < right[0] for left, right in zip(points, points[1:])):
+            raise RuntimeError(f"Converted CCM boundaries are not monotonic for {sensor}")
+
+        lines = [
+            "# SPDX-License-Identifier: CC0-1.0",
+            "# Selected vendor profile: cc13_ipe_v2, lux index 250, HDR off, DRC 1x.",
+            f"# Module: {module}",
+            f"# Vendor file SHA-256: {entry['sha']}",
+            "# Indoor profile only. CT uses the software ISP grey-world AWB domain.",
+            "%YAML 1.1",
+            "---",
+            "version: 1",
+            "algorithms:",
+            "  - BlackLevel:",
+            "      blackLevel: 4096",
+            "  - Awb:",
+            "  - Ccm:",
+            "      ccms:",
+        ]
+        for temperature, matrix in points:
+            coefficients = ", ".join(format(value, ".8g") for value in matrix)
+            lines += [f"        - ct: {temperature}", f"          ccm: [ {coefficients} ]"]
+        lines += ["  - Adjust:", "  - Agc:", "...", ""]
+        (tuning_dir / f"{sensor}.yaml").write_text("\n".join(lines))
+        source_hashes[sensor] = entry["sha"]
+
+    return source_hashes
+
+
 def prepare(target, work):
     entry = json.loads((ASSETS / "sources.json").read_text())[target]
     dsc = work / entry["url"].rsplit("/", 1)[1]
@@ -105,6 +215,7 @@ def prepare(target, work):
         with (ASSETS / "patches" / name).open() as patch:
             subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1"],
                            cwd=source, stdin=patch, check=True)
+    tuning_hashes = generate_sensor_tuning(source, upstream)
     verify_sensor_metadata(source, upstream)
 
     # The host Python ABI differs from the target. Build C/C++ packages only.
@@ -112,6 +223,18 @@ def prepare(target, work):
     paragraphs = control.read_text().split("\n\n")
     paragraphs = [p for p in paragraphs if not re.search(
         r"^Package: (python3-libcamera|libcamera-qcam)$", p, re.M)]
+    if (source / "src/ipa/simple/data/imx355.yaml").is_file():
+        # Older device-support packages owned the black-level-only IMX355 file.
+        for index, paragraph in enumerate(paragraphs):
+            if not paragraph.startswith("Package: libcamera-ipa\n"):
+                continue
+            relation = "marble-device-support (<< 1.0.0-42)"
+            if re.search(r"^Replaces:", paragraph, re.M):
+                paragraph = re.sub(r"^Replaces: (.*)$",
+                                   r"Replaces: \1, " + relation, paragraph, flags=re.M)
+            else:
+                paragraph = paragraph.replace("Description:", "Replaces: " + relation + "\nDescription:", 1)
+            paragraphs[index] = paragraph
     control.write_text("\n\n".join(paragraphs))
     for name in ("libpisp-dev", "libtensorflow-lite-dev", "liblttng-ust-dev"):
         text = control.read_text()
@@ -153,11 +276,18 @@ def prepare(target, work):
     changelog = source / "debian/changelog"
     patch_names = ["preserve-distro-controls.patch", *series.read_text().splitlines()]
     patch_names = [name for name in patch_names if name and not name.startswith("#")]
+    tuning_change = ("  * Install static CCMs derived from the stock vendor sensor profiles.\n"
+                     if tuning_hashes else "")
+    if upstream == "0.4.0":
+        tuning_change = "  * Move IMX355 black-level tuning into libcamera-ipa.\n"
+    gain_change = ("  * Fix coarse analogue gain steps and unity gain in the software ISP.\n"
+                   if upstream.startswith("0.7.") else "")
     changelog.write_text(
         f"libcamera ({version}) {target.split('-', 1)[1]}; urgency=medium\n\n"
-        "  * Update Marble sensor metadata and backport CAMSS link fixes.\n"
-        "  * Build the selected distribution source on Ubuntu 24.04 arm64.\n\n"
-        " -- Marble Linux contributors <noreply@marble.local>  Sun, 13 Dec 2026 00:00:00 +0800\n\n"
+        + gain_change +
+        "  * Set measured GC02M1 black level and correct S5K3P9 test patterns.\n"
+        + tuning_change + "\n" +
+        " -- Marble Linux contributors <noreply@marble.local>  Fri, 18 Dec 2026 00:00:00 +0800\n\n"
         + changelog.read_text())
     provenance = source / "debian/marble-source.json"
     provenance.write_text(json.dumps({
@@ -166,6 +296,12 @@ def prepare(target, work):
         "revision": REVISION,
         "patch_source": PATCH_SOURCE,
         "patches": patch_names,
+        **({
+            "tuning_source": "cc13_ipe_v2, lux index 250, HDR disabled, DRC 1x",
+            "tuning_source_sha256": tuning_hashes,
+            "tuning_ct_mapping": ("Chromatix trigger boundaries mapped using five stock "
+                                  "AWB references and libipa estimateCCT"),
+        } if tuning_hashes else {}),
     }, indent=2) + "\n")
     with (source / "debian/libcamera-ipa.docs").open("a") as stream:
         stream.write("\ndebian/marble-source.json\n")

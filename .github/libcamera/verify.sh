@@ -30,8 +30,28 @@ case "$expected" in
     0.2.*) module=ipa_vimc.so ;;
     0.8.*)
         module=ipa_softisp.so
-        test -s /usr/share/libcamera/ipa/softisp/imx355.yaml ;;
+        tuning_dir=/usr/share/libcamera/ipa/softisp ;;
+    0.4.*|0.7.*)
+        module=ipa_soft_simple.so
+        tuning_dir=/usr/share/libcamera/ipa/simple ;;
     *) module=ipa_soft_simple.so ;;
+esac
+case "$expected" in
+    0.4.*)
+        tuning="$tuning_dir/imx355.yaml"
+        test -s "$tuning"
+        dpkg-query -L libcamera-ipa | grep -Fxq "$tuning"
+        grep -q '^      blackLevel: 4096$' "$tuning"
+        grep -q '^  - Lut:$' "$tuning" ;;
+    0.7.*|0.8.*)
+        files=$(dpkg-query -L libcamera-ipa)
+        for sensor in gc02m1 imx355 ov64b40 s5k3p9; do
+            tuning="$tuning_dir/$sensor.yaml"
+            test -s "$tuning"
+            printf '%s\n' "$files" | grep -Fxq "$tuning"
+            grep -q '^  - Ccm:$' "$tuning"
+            grep -q '^      ccms:$' "$tuning"
+        done ;;
 esac
 if ! printf '%s\n' "$modules" | awk -F/ -v module="$module" '$NF == module {found=1} END {exit !found}'; then
     echo "ERROR: required IPA module $module is missing" >&2

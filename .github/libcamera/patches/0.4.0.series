@@ -1,3 +1,4 @@
 sensor-gains.patch
 sensor-properties.patch
 simple-refresh-links.patch
+sensor-imx355-simple.patch
