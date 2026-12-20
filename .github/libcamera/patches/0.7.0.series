@@ -4,3 +4,5 @@ simple-refresh-links.patch
 soft-simple-unity-gain.patch
 soft-simple-gain-steps.patch
 sensor-ccm-simple.patch
+egl-release-imported-images.patch
+egl-reset-context.patch

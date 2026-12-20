@@ -10,7 +10,7 @@ import sys
 import urllib.request
 
 ASSETS = Path(__file__).resolve().parent
-REVISION = "+marble4"
+REVISION = "+marble7"
 PATCH_SOURCE = "https://github.com/dianqk/nixos-android-devices/commit/865fb12ddfb0aaa1496a9c479be7e017df3aac9c"
 TUNING_SENSORS = {
     "gc02m1": "marble_ofilm_gc02m1_macro_i",
@@ -209,12 +209,18 @@ def prepare(target, work):
     subprocess.run(["dpkg-source", "--no-check", "-x", str(dsc), str(source)], check=True)
     upstream = entry["version"].split("-")[0]
     series = ASSETS / "patches" / (upstream + ".series")
-    for name in ["preserve-distro-controls.patch", *series.read_text().splitlines()]:
-        if not name or name.startswith("#"):
-            continue
-        with (ASSETS / "patches" / name).open() as patch:
-            subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1"],
-                           cwd=source, stdin=patch, check=True)
+    patch_names = ["preserve-distro-controls.patch", *series.read_text().splitlines()]
+    patch_names = [name for name in patch_names if name and not name.startswith("#")]
+    patch_sources = {}
+    for name in patch_names:
+        patch = (ASSETS / "patches" / name).read_text()
+        header = patch.partition("\n--- ")[0]
+        origins = re.findall(r"^Origin: (.+)$", header, re.M)
+        authors = re.findall(r"^Author: (.+)$", header, re.M)
+        if origins or authors:
+            patch_sources[name] = {"authors": authors, "origins": origins}
+        subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1"],
+                       cwd=source, input=patch, text=True, check=True)
     tuning_hashes = generate_sensor_tuning(source, upstream)
     verify_sensor_metadata(source, upstream)
 
@@ -274,20 +280,19 @@ def prepare(target, work):
         stream.write("\nusr/share/doc/libcamera-*\nusr/share/man/man1/qcam.1\n")
     version = entry["version"] + REVISION
     changelog = source / "debian/changelog"
-    patch_names = ["preserve-distro-controls.patch", *series.read_text().splitlines()]
-    patch_names = [name for name in patch_names if name and not name.startswith("#")]
     tuning_change = ("  * Install static CCMs derived from the stock vendor sensor profiles.\n"
                      if tuning_hashes else "")
     if upstream == "0.4.0":
         tuning_change = "  * Move IMX355 black-level tuning into libcamera-ipa.\n"
-    gain_change = ("  * Fix coarse analogue gain steps and unity gain in the software ISP.\n"
+    isp_changes = ("  * Release EGL resources and DMA buffers when the camera stops.\n"
+                   "  * Fix coarse analogue gain steps and unity gain in the software ISP.\n"
                    if upstream.startswith("0.7.") else "")
     changelog.write_text(
         f"libcamera ({version}) {target.split('-', 1)[1]}; urgency=medium\n\n"
-        + gain_change +
+        + isp_changes +
         "  * Set measured GC02M1 black level and correct S5K3P9 test patterns.\n"
         + tuning_change + "\n" +
-        " -- Marble Linux contributors <noreply@marble.local>  Fri, 18 Dec 2026 00:00:00 +0800\n\n"
+        " -- Marble Linux contributors <noreply@marble.local>  Sun, 20 Dec 2026 00:00:00 +0800\n\n"
         + changelog.read_text())
     provenance = source / "debian/marble-source.json"
     provenance.write_text(json.dumps({
@@ -296,6 +301,7 @@ def prepare(target, work):
         "revision": REVISION,
         "patch_source": PATCH_SOURCE,
         "patches": patch_names,
+        "patch_sources": patch_sources,
         **({
             "tuning_source": "cc13_ipe_v2, lux index 250, HDR disabled, DRC 1x",
             "tuning_source_sha256": tuning_hashes,
@@ -303,8 +309,9 @@ def prepare(target, work):
                                   "AWB references and libipa estimateCCT"),
         } if tuning_hashes else {}),
     }, indent=2) + "\n")
-    with (source / "debian/libcamera-ipa.docs").open("a") as stream:
-        stream.write("\ndebian/marble-source.json\n")
+    # The nodoc build profile skips dh_installdocs for package-specific files.
+    with (source / "debian/libcamera-ipa.install").open("a") as stream:
+        stream.write("\ndebian/marble-source.json usr/share/doc/libcamera-ipa/\n")
     print(f"Prepared {target}: {version} (upstream {upstream})")
 
 

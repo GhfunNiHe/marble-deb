@@ -3,3 +3,4 @@ sensor-properties.patch
 simple-refresh-links.patch
 soft-simple-gain-steps.patch
 sensor-ccm-simple.patch
+egl-reset-context.patch
