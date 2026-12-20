@@ -5,9 +5,9 @@
     "sha256": "4bea748710fdc0dec694e19e0a838f4329da5f8fc851725a8820848cbda46279"
   },
   "debian-forky": {
-    "version": "0.7.2-1",
-    "url": "https://deb.debian.org/debian/pool/main/libc/libcamera/libcamera_0.7.2-1.dsc",
-    "sha256": "b162125bb8d26641b3b71ed32d344a06ae7fb4e732043db7a081615ffd039983"
+    "version": "0.8.0-4",
+    "url": "https://deb.debian.org/debian/pool/main/libc/libcamera/libcamera_0.8.0-4.dsc",
+    "sha256": "76015866440275837aeaba4a08b94292b6578053fae3659afb04e607c269e12f"
   },
   "debian-sid": {
     "version": "0.8.0-4",
