@@ -51,6 +51,13 @@ case "$expected" in
             printf '%s\n' "$files" | grep -Fxq "$tuning"
             grep -q '^  - Ccm:$' "$tuning"
             grep -q '^      ccms:$' "$tuning"
+            case "$expected:$sensor" in
+                0.8.*:ov64b40) grep -q '^  - Af:$' "$tuning" ;;
+                0.8.*) if grep -q '^  - Af:$' "$tuning"; then
+                    echo "ERROR: autofocus enabled for fixed-focus $sensor" >&2
+                    exit 1
+                fi ;;
+            esac
         done ;;
 esac
 if ! printf '%s\n' "$modules" | awk -F/ -v module="$module" '$NF == module {found=1} END {exit !found}'; then

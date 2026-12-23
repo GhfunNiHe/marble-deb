@@ -24,7 +24,8 @@ runs:
         prepare = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(prepare)
         sources = json.load(open('.github/libcamera/sources.json'))
-        print('version=' + sources[sys.argv[1]]['version'] + prepare.REVISION)
+        version = sources[sys.argv[1]]['version']
+        print('version=' + version + prepare.revision(version))
         PYTHON
     - name: Restore libcamera packages
       id: cache

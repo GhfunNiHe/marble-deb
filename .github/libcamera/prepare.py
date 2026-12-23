@@ -10,7 +10,6 @@ import sys
 import urllib.request
 
 ASSETS = Path(__file__).resolve().parent
-REVISION = "+marble7"
 PATCH_SOURCE = "https://github.com/dianqk/nixos-android-devices/commit/865fb12ddfb0aaa1496a9c479be7e017df3aac9c"
 TUNING_SENSORS = {
     "gc02m1": "marble_ofilm_gc02m1_macro_i",
@@ -18,6 +17,10 @@ TUNING_SENSORS = {
     "ov64b40": "marble_ofilm_ov64b40_wide_i",
     "s5k3p9": "marble_sunny_s5k3p9sp04_front_i",
 }
+
+
+def revision(version):
+    return "+marble8" if version.startswith("0.8.0-") else "+marble7"
 
 
 def download(url, path, digest):
@@ -186,7 +189,12 @@ def generate_sensor_tuning(source, upstream):
         for temperature, matrix in points:
             coefficients = ", ".join(format(value, ".8g") for value in matrix)
             lines += [f"        - ct: {temperature}", f"          ccm: [ {coefficients} ]"]
-        lines += ["  - Adjust:", "  - Agc:", "...", ""]
+        lines += ["  - Adjust:", "  - Agc:"]
+        if upstream == "0.8.0" and sensor == "ov64b40":
+            # GT9764 powers up at DAC 370. Limit the initial search to +/- 64
+            # until module-specific focus distances have been measured.
+            lines += ["  - Af:", "      minimum: 306", "      maximum: 434", "      initial: 370"]
+        lines += ["...", ""]
         (tuning_dir / f"{sensor}.yaml").write_text("\n".join(lines))
         source_hashes[sensor] = entry["sha"]
 
@@ -278,7 +286,7 @@ def prepare(target, work):
     not_installed = source / "debian/not-installed"
     with not_installed.open("a") as stream:
         stream.write("\nusr/share/doc/libcamera-*\nusr/share/man/man1/qcam.1\n")
-    version = entry["version"] + REVISION
+    version = entry["version"] + revision(entry["version"])
     changelog = source / "debian/changelog"
     tuning_change = ("  * Install static CCMs derived from the stock vendor sensor profiles.\n"
                      if tuning_hashes else "")
@@ -287,18 +295,20 @@ def prepare(target, work):
     isp_changes = ("  * Release EGL resources and DMA buffers when the camera stops.\n"
                    "  * Fix coarse analogue gain steps and unity gain in the software ISP.\n"
                    if upstream.startswith("0.7.") else "")
+    if upstream == "0.8.0":
+        isp_changes = "  * Enable bounded contrast autofocus on OV64B40 with a focus actuator.\n"
     changelog.write_text(
         f"libcamera ({version}) {target.split('-', 1)[1]}; urgency=medium\n\n"
         + isp_changes +
         "  * Set measured GC02M1 black level and correct S5K3P9 test patterns.\n"
         + tuning_change + "\n" +
-        " -- Marble Linux contributors <noreply@marble.local>  Sun, 20 Dec 2026 00:00:00 +0800\n\n"
+        " -- Marble Linux contributors <noreply@marble.local>  Wed, 23 Dec 2026 00:00:00 +0800\n\n"
         + changelog.read_text())
     provenance = source / "debian/marble-source.json"
     provenance.write_text(json.dumps({
         "target": target,
         **entry,
-        "revision": REVISION,
+        "revision": revision(entry["version"]),
         "patch_source": PATCH_SOURCE,
         "patches": patch_names,
         "patch_sources": patch_sources,
