@@ -137,10 +137,10 @@ index e42742e..276bb8c 100644
  	metadataReady(uint32 frame, libcamera.ControlList metadata);
 diff --git a/src/ipa/softisp/algorithms/af.cpp b/src/ipa/softisp/algorithms/af.cpp
 new file mode 100644
-index 0000000..82f0571
+index 0000000..4e2344b
 --- /dev/null
 +++ b/src/ipa/softisp/algorithms/af.cpp
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,270 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* Contrast-detect autofocus for SoftISP cameras with an ancillary VCM. */
 +
@@ -173,7 +173,11 @@ index 0000000..82f0571
 +private:
 +	void move(IPAContext &context, uint32_t frame, int32_t position);
 +	void scan(IPAContext &context, uint32_t frame, double score);
-+	void beginScan(IPAContext &context, uint32_t frame);
++	void beginScan(IPAContext &context, uint32_t frame, bool retry = false);
++	void finishScan(bool focused, double score);
++
++	enum class Phase { Settle, Coarse, Fine, Verify };
++	Phase phase_ = Phase::Settle;
 +
 +	/* All actuator positions are V4L2 control units, never dioptres. */
 +	int32_t minimum_ = 0;
@@ -190,12 +194,12 @@ index 0000000..82f0571
 +	uint32_t movedAt_ = 0;
 +	unsigned int focusSamples_ = 0;
 +	unsigned int changes_ = 0;
++	double coarseBest_ = 0;
 +	double best_ = 0;
 +	double worst_ = 0;
 +	double reference_ = 0;
 +	double focusScoreSum_ = 0;
-+	bool centering_ = false;
-+	bool returning_ = false;
++	bool retried_ = false;
 +};
 +
 +int Af::init(IPAContext &context, const ValueNode &tuning)
@@ -243,36 +247,59 @@ index 0000000..82f0571
 +	LOG(IPASoftIspAf, Debug) << "Frame " << frame << ": set DAC " << position;
 +}
 +
-+void Af::beginScan(IPAContext &context, uint32_t frame)
++void Af::beginScan(IPAContext &context, uint32_t frame, bool retry)
 +{
 +	state_ = controls::AfStateScanning;
++	phase_ = Phase::Settle;
++	retried_ = retry;
 +	step_ = coarseStep_;
 +	end_ = maximum_;
 +	bestPosition_ = initial_;
++	coarseBest_ = 0;
 +	best_ = 0;
 +	worst_ = 2;
 +	changes_ = 0;
-+	centering_ = true;
-+	returning_ = false;
 +	move(context, frame, initial_);
++}
++
++void Af::finishScan(bool focused, double score)
++{
++	state_ = focused ? controls::AfStateFocused : controls::AfStateFailed;
++	reference_ = score;
++	changes_ = 0;
++	if (pause_ == controls::AfPauseStatePausing)
++		pause_ = controls::AfPauseStatePaused;
 +}
 +
 +void Af::scan(IPAContext &context, uint32_t frame, double score)
 +{
-+	if (centering_) {
-+		/* Start at the known power-on setting while exposure settles. */
-+		centering_ = false;
++	if (phase_ == Phase::Settle) {
++		/* Discard the first sample while exposure settles. */
++		phase_ = Phase::Coarse;
 +		move(context, frame, minimum_);
 +		return;
 +	}
 +
-+	if (returning_) {
-+		/* The final position must settle before reporting the result. */
-+		state_ = score > 0 && score >= 0.9 * best_ && best_ > 1.05 * worst_
-+				 ? controls::AfStateFocused : controls::AfStateFailed;
-+		reference_ = score;
-+		if (pause_ == controls::AfPauseStatePausing)
-+			pause_ = controls::AfPauseStatePaused;
++	/* A single settled sample locates the peak. Average the finer steps. */
++	if (phase_ != Phase::Coarse) {
++		focusScoreSum_ += score;
++		if (++focusSamples_ < 2)
++			return;
++		score = focusScoreSum_ / focusSamples_;
++	}
++
++	if (phase_ == Phase::Verify) {
++		const double peak = std::max(coarseBest_, best_);
++		bool focused = best_ > 1.05 * worst_ && score > 1.05 * worst_ &&
++			       score >= 0.9 * peak;
++
++		/* A changing scene can invalidate a measured peak. Retry at most once. */
++		if (peak > 1.05 * worst_ && !focused && score > 0 && !retried_ &&
++		    pause_ == controls::AfPauseStateRunning) {
++			beginScan(context, frame, true);
++			return;
++		}
++		finishScan(focused, score);
 +		return;
 +	}
 +
@@ -286,7 +313,11 @@ index 0000000..82f0571
 +		return;
 +	}
 +
-+	if (step_ == coarseStep_ && coarseStep_ >= 4 && best_ > 1.05 * worst_) {
++	if (phase_ == Phase::Coarse && coarseStep_ >= 4 && best_ > 1.05 * worst_) {
++		phase_ = Phase::Fine;
++		/* Remeasure the coarse winner on equal terms with its neighbours. */
++		coarseBest_ = best_;
++		best_ = 0;
 +		step_ = coarseStep_ / 4;
 +		int32_t radius = coarseStep_ / 2;
 +		end_ = bestPosition_ + std::min(radius, maximum_ - bestPosition_);
@@ -294,7 +325,7 @@ index 0000000..82f0571
 +		return;
 +	}
 +
-+	returning_ = true;
++	phase_ = Phase::Verify;
 +	move(context, frame, best_ > 1.05 * worst_ ? bestPosition_ : initial_);
 +}
 +
@@ -323,13 +354,19 @@ index 0000000..82f0571
 +		else if (request.trigger == controls::AfTriggerCancel && state_ == controls::AfStateScanning)
 +			state_ = controls::AfStateIdle;
 +	} else if (mode_ == controls::AfModeContinuous) {
-+		if (request.pause == controls::AfPauseResume)
++		if (request.pause == controls::AfPauseResume) {
 +			pause_ = controls::AfPauseStateRunning;
-+		else if (request.pause == controls::AfPauseImmediate)
++		} else if (request.pause == controls::AfPauseImmediate) {
 +			pause_ = controls::AfPauseStatePaused;
-+		else if (request.pause == controls::AfPauseDeferred)
++			/* Keep the current position, but do not mix samples across a pause. */
++			focusSamples_ = 0;
++			focusScoreSum_ = 0;
++			changes_ = 0;
++		} else if (request.pause == controls::AfPauseDeferred &&
++			   pause_ != controls::AfPauseStatePaused) {
 +			pause_ = state_ == controls::AfStateScanning || state_ == controls::AfStateIdle
 +					 ? controls::AfPauseStatePausing : controls::AfPauseStatePaused;
++		}
 +
 +		if (state_ == controls::AfStateIdle && pause_ != controls::AfPauseStatePaused)
 +			beginScan(context, frame);
@@ -346,13 +383,11 @@ index 0000000..82f0571
 +		LOG(IPASoftIspAf, Debug) << "Frame " << frame << ": DAC " << position_
 +					 << ", contrast " << score;
 +		if (state_ == controls::AfStateScanning) {
-+			/* Average independent settled frames at each lens position. */
-+			focusScoreSum_ += score;
-+			if (++focusSamples_ == 3) {
-+				score = focusScoreSum_ / focusSamples_;
-+				focusSamples_ = 0;
-+				focusScoreSum_ = 0;
++			if (stats->lumaEnergy) {
 +				scan(context, frame, score);
++			} else {
++				move(context, frame, initial_);
++				finishScan(false, 0);
 +			}
 +		} else if (mode_ == controls::AfModeContinuous) {
 +			/* Require persistent scene change before disturbing a stable lens. */

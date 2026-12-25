@@ -20,7 +20,7 @@ TUNING_SENSORS = {
 
 
 def revision(version):
-    return "+marble8" if version.startswith("0.8.0-") else "+marble7"
+    return "+marble9" if version.startswith("0.8.0-") else "+marble7"
 
 
 def download(url, path, digest):
@@ -295,14 +295,17 @@ def prepare(target, work):
     isp_changes = ("  * Release EGL resources and DMA buffers when the camera stops.\n"
                    "  * Fix coarse analogue gain steps and unity gain in the software ISP.\n"
                    if upstream.startswith("0.7.") else "")
+    date = "Wed, 23 Dec 2026 00:00:00 +0800"
     if upstream == "0.8.0":
-        isp_changes = "  * Enable bounded contrast autofocus on OV64B40 with a focus actuator.\n"
+        date = "Fri, 25 Dec 2026 00:00:00 +0800"
+        isp_changes = ("  * Shorten OV64B40 autofocus scans, recheck contrast peaks and keep\n"
+                       "    the lens paused until the application requests a resume.\n")
     changelog.write_text(
         f"libcamera ({version}) {target.split('-', 1)[1]}; urgency=medium\n\n"
         + isp_changes +
         "  * Set measured GC02M1 black level and correct S5K3P9 test patterns.\n"
         + tuning_change + "\n" +
-        " -- Marble Linux contributors <noreply@marble.local>  Wed, 23 Dec 2026 00:00:00 +0800\n\n"
+        f" -- Marble Linux contributors <noreply@marble.local>  {date}\n\n"
         + changelog.read_text())
     provenance = source / "debian/marble-source.json"
     provenance.write_text(json.dumps({
