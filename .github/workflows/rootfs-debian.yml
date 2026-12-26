@@ -472,17 +472,36 @@ jobs:
           printf 'root:%s\n' "$ROOTFS_PASSWORD" | sudo chroot "$ROOTFS_MOUNT" chpasswd
           echo "✓ Passwords set for ${{ inputs.username }} and root"
 
-      - name: "Install Phosh"
+      - name: "Install Phosh (Mobian)"
         if: ${{ inputs.desktop == 'Phosh' }}
         run: |
           sudo chroot "$ROOTFS_MOUNT" apt-get update
-          sudo chroot "$ROOTFS_MOUNT" apt-get install -y \
-            phosh-core phosh-mobile-settings gnome-terminal firefox-esr \
-            gnome-calls chatty mmsd-tng gnome-contacts \
-            greetd phrog \
-            || sudo chroot "$ROOTFS_MOUNT" apt-get install -y \
-                 phosh gnome-calls chatty mmsd-tng gnome-contacts greetd phrog
-          echo "✓ Phosh installed"
+          sudo chroot "$ROOTFS_MOUNT" env DEBIAN_FRONTEND=noninteractive \
+            apt-get install -y mobian-archive-keyring
+
+          # Align Mobian APT source suite with the selected Debian suite.
+          if [ -f "$ROOTFS_MOUNT/etc/apt/sources.list.d/mobian.sources" ]; then
+            sudo sed -i "s/^Suites:.*/Suites: ${{ inputs.distro_suite }}/" \
+              "$ROOTFS_MOUNT/etc/apt/sources.list.d/mobian.sources"
+          fi
+          sudo rm -f "$ROOTFS_MOUNT/etc/apt/sources.list.d/mobian.list"
+
+          # Keep Mobian below Debian default priority so it supplies mobian-phosh
+          # without overriding Debian or marble device packages.
+          sudo tee "$ROOTFS_MOUNT/etc/apt/preferences.d/10-mobian.pref" >/dev/null << 'EOF'
+          Package: *
+          Pin: release o=Mobian
+          Pin-Priority: 400
+          EOF
+
+          sudo chroot "$ROOTFS_MOUNT" apt-get update
+          sudo chroot "$ROOTFS_MOUNT" env DEBIAN_FRONTEND=noninteractive \
+            apt-get install -y --no-remove \
+              mobian-phosh mobian-phosh-phone \
+              phosh-mobile-settings gnome-terminal firefox-esr \
+              gnome-calls chatty mmsd-tng gnome-contacts \
+              greetd phrog
+          echo "✓ Mobian Phosh installed"
 
       # phrog reads /etc/greetd/phrog.toml; this file decides how Phosh starts.
       - name: "Configure greetd + phrog (Phosh)"
