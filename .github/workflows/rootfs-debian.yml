@@ -148,9 +148,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             debootstrap dosfstools mtools e2fsprogs util-linux \
-            kmod python3 curl ca-certificates git \
-            xz-utils p7zip-full android-sdk-libsparse-utils
-          command -v img2simg >/dev/null || { echo "::error::img2simg is missing"; exit 1; }
+            kmod python3 curl ca-certificates git
           echo "✓ Build tools installed"
 
       # ----------------------------------------------------------------
@@ -740,53 +738,6 @@ jobs:
           echo "✓ Unmounted"
 
       # ----------------------------------------------------------------
-      # Sparse + 7z (rootfs) / xz (esp)
-      # ----------------------------------------------------------------
-
-      - name: "Convert to Sparse Images"
-        run: |
-          img2simg rootfs.img rootfs.simg
-          img2simg esp.img    esp.simg
-          python3 - <<'PY'
-          import sys
-          MAGIC = 0xED26FF3A
-          ok = True
-          for p in ("rootfs.simg", "esp.simg"):
-              with open(p, "rb") as f:
-                  h = f.read(28)
-              magic = int.from_bytes(h[0:4], "little")
-              blk_size = int.from_bytes(h[12:16], "little")      # sparse blk_sz
-              total_blks = int.from_bytes(h[16:20], "little")
-              total_chunks = int.from_bytes(h[20:24], "little")
-              print(f"  {p}: magic=0x{magic:08X} blk_sz={blk_size} "
-                    f"blocks={total_blks} chunks={total_chunks}")
-              if magic != MAGIC:
-                  ok = False
-              if blk_size != 4096:
-                  print(f"  ::warning::{p} sparse blk_sz is {blk_size}, expected 4096")
-          if not ok:
-              sys.exit("FATAL: not an Android sparse image")
-          PY
-          ls -lh rootfs.img esp.img rootfs.simg esp.simg
-          echo "✓ Sparse images built"
-
-      - name: "Compress Images (rootfs 7z, esp xz)"
-        run: |
-          p7z=$(command -v 7z || command -v 7zz)
-          "$p7z" a -t7z -m0=lzma2 -mx=9 -mfb=273 -md=256m -mmt=4 -bsp1 -v2047m rootfs.simg.7z rootfs.simg
-          "$p7z" t rootfs.simg.7z.001
-          rm -f rootfs.simg
-          xz -9e -T0 -v esp.simg
-          xz -t esp.simg.xz
-          ls -lh rootfs.simg.7z.* esp.simg.xz
-          echo "✓ Images compressed"
-
-      - name: "Checksums"
-        run: |
-          sha256sum rootfs.simg.7z.* esp.simg.xz | tee SHA256SUMS
-          echo "✓ Checksums generated"
-
-      # ----------------------------------------------------------------
       # Artifacts
       # ----------------------------------------------------------------
 
@@ -794,20 +745,18 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: rootfs-${{ inputs.distro_suite }}-${{ inputs.desktop }}
-          path: |
-            rootfs.simg.7z.*
-            SHA256SUMS
+          path: rootfs.img
           retention-days: 14
-          compression-level: 0
+          compression-level: 1
           if-no-files-found: error
 
       - name: "Upload ESP Image"
         uses: actions/upload-artifact@v7
         with:
           name: esp-${{ inputs.distro_suite }}-${{ inputs.desktop }}
-          path: esp.simg.xz
+          path: esp.img
           retention-days: 14
-          compression-level: 0
+          compression-level: 1
           if-no-files-found: error
 
       - name: "Summary"
@@ -868,7 +817,60 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: release
+          pattern: "{rootfs,esp}-*"
           merge-multiple: true
+
+      - name: "Install Compression Tools"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y p7zip-full android-sdk-libsparse-utils xz-utils
+          command -v 7z >/dev/null || command -v 7zz >/dev/null || { echo "::error::7z is missing"; exit 1; }
+          command -v img2simg >/dev/null || { echo "::error::img2simg is missing"; exit 1; }
+          echo "✓ Compression tools installed"
+
+      - name: "Convert to Sparse Images"
+        run: |
+          img2simg release/rootfs.img release/rootfs.simg
+          img2simg release/esp.img    release/esp.simg
+          python3 - <<'PY'
+          import sys
+          MAGIC = 0xED26FF3A
+          ok = True
+          for p in ("release/rootfs.simg", "release/esp.simg"):
+              with open(p, "rb") as f:
+                  h = f.read(28)
+              magic = int.from_bytes(h[0:4], "little")
+              blk_size = int.from_bytes(h[12:16], "little")
+              total_blks = int.from_bytes(h[16:20], "little")
+              total_chunks = int.from_bytes(h[20:24], "little")
+              print(f"  {p}: magic=0x{magic:08X} blk_sz={blk_size} "
+                    f"blocks={total_blks} chunks={total_chunks}")
+              if magic != MAGIC:
+                  ok = False
+              if blk_size != 4096:
+                  print(f"  ::warning::{p} sparse blk_sz is {blk_size}, expected 4096")
+          if not ok:
+              sys.exit("FATAL: not an Android sparse image")
+          PY
+          ls -lh release/rootfs.img release/esp.img release/rootfs.simg release/esp.simg
+          rm -f release/rootfs.img release/esp.img
+          echo "✓ Sparse images built"
+
+      - name: "Compress Images (rootfs 7z, esp xz)"
+        run: |
+          p7z=$(command -v 7z || command -v 7zz)
+          "$p7z" a -t7z -m0=lzma2 -mx=9 -mfb=273 -md=256m -mmt=4 -bsp1 -v2047m release/rootfs.simg.7z release/rootfs.simg
+          "$p7z" t release/rootfs.simg.7z.001
+          rm -f release/rootfs.simg
+          xz -9e -T0 -v release/esp.simg
+          xz -t release/esp.simg.xz
+          ls -lh release/rootfs.simg.7z.* release/esp.simg.xz
+          echo "✓ Images compressed"
+
+      - name: "Checksums"
+        run: |
+          (cd release && sha256sum rootfs.simg.7z.* esp.simg.xz | tee SHA256SUMS)
+          echo "✓ Checksums generated"
 
       - name: "Create Release"
         uses: softprops/action-gh-release@v2
