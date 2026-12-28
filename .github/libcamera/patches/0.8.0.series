@@ -9,3 +9,4 @@ egl-cache-input-mappings.patch
 simple-stop-requests.patch
 simple-frame-duration.patch
 simple-camss-probe.patch
+simple-input-stride.patch

@@ -21,7 +21,7 @@ TUNING_SENSORS = {
 
 def revision(version):
     if version.startswith("0.8.0-"):
-        return "+marble16"
+        return "+marble17"
     if version.startswith("0.7."):
         return "+marble13"
     return "+marble7"
@@ -323,6 +323,7 @@ def prepare(target, work):
         isp_changes += "  * Preserve active CAMSS links and sensor modes during enumeration.\n"
     if upstream == "0.8.0":
         isp_changes += "  * Reuse RAW buffer mappings for EGL statistics until stream stop.\n"
+        isp_changes += "  * Request the software ISP stride for internal multi-planar capture.\n"
     changelog.write_text(
         f"libcamera ({version}) {target.split('-', 1)[1]}; urgency=medium\n\n"
         + isp_changes +
