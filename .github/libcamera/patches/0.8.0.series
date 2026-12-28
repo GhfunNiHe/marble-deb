@@ -3,3 +3,5 @@ sensor-properties-0.8.patch
 simple-refresh-links.patch
 sensor-ccm-softisp.patch
 softisp-autofocus.patch
+egl-center-statistics.patch
+simple-stop-requests.patch

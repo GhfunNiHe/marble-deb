@@ -20,7 +20,11 @@ TUNING_SENSORS = {
 
 
 def revision(version):
-    return "+marble9" if version.startswith("0.8.0-") else "+marble7"
+    if version.startswith("0.8.0-"):
+        return "+marble11"
+    if version.startswith("0.7."):
+        return "+marble9"
+    return "+marble7"
 
 
 def download(url, path, digest):
@@ -190,10 +194,10 @@ def generate_sensor_tuning(source, upstream):
             coefficients = ", ".join(format(value, ".8g") for value in matrix)
             lines += [f"        - ct: {temperature}", f"          ccm: [ {coefficients} ]"]
         lines += ["  - Adjust:", "  - Agc:"]
-        if upstream == "0.8.0" and sensor == "ov64b40":
-            # GT9764 powers up at DAC 370. Limit the initial search to +/- 64
-            # until module-specific focus distances have been measured.
-            lines += ["  - Af:", "      minimum: 306", "      maximum: 434", "      initial: 370"]
+        if sensor == "ov64b40":
+            # Ofilm GT9764. The tested module's EEPROM gave 428 at infinity
+            # and 726 at macro. Keep far-side travel for gravity and variation.
+            lines += ["  - Af:", "      minimum: 360", "      maximum: 720", "      initial: 420"]
         lines += ["...", ""]
         (tuning_dir / f"{sensor}.yaml").write_text("\n".join(lines))
         source_hashes[sensor] = entry["sha"]
@@ -229,6 +233,15 @@ def prepare(target, work):
             patch_sources[name] = {"authors": authors, "origins": origins}
         subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1"],
                        cwd=source, input=patch, text=True, check=True)
+    if upstream.startswith(("0.7.", "0.8.")):
+        # libcamera 0.8 renamed the software IPA and replaced YamlObject.
+        af = (ASSETS / "af.cpp").read_text()
+        ipa = "softisp"
+        if upstream.startswith("0.7."):
+            ipa = "simple"
+            af = af.replace("ipa::softisp", "ipa::soft").replace("ValueNode", "YamlObject")
+        (source / "src/ipa" / ipa / "algorithms/af.cpp").write_text(af)
+        patch_sources["af.cpp"] = {"sha256": hashlib.sha256(af.encode()).hexdigest()}
     tuning_hashes = generate_sensor_tuning(source, upstream)
     verify_sensor_metadata(source, upstream)
 
@@ -296,10 +309,12 @@ def prepare(target, work):
                    "  * Fix coarse analogue gain steps and unity gain in the software ISP.\n"
                    if upstream.startswith("0.7.") else "")
     date = "Wed, 23 Dec 2026 00:00:00 +0800"
-    if upstream == "0.8.0":
-        date = "Fri, 25 Dec 2026 00:00:00 +0800"
-        isp_changes = ("  * Shorten OV64B40 autofocus scans, recheck contrast peaks and keep\n"
-                       "    the lens paused until the application requests a resume.\n")
+    if upstream.startswith(("0.7.", "0.8.")):
+        date = "Mon, 28 Dec 2026 00:00:00 +0800"
+        isp_changes += ("  * Cover near subjects with the OV64B40 focus scan, verify the best\n"
+                        "    position and suppress lens motion in dark frames.\n"
+                        "  * Centre EGL statistics on the sensor for scaled previews.\n"
+                        "  * Stop accepting frames before shutting down the isolated IPA.\n")
     changelog.write_text(
         f"libcamera ({version}) {target.split('-', 1)[1]}; urgency=medium\n\n"
         + isp_changes +

@@ -52,8 +52,8 @@ case "$expected" in
             grep -q '^  - Ccm:$' "$tuning"
             grep -q '^      ccms:$' "$tuning"
             case "$expected:$sensor" in
-                0.8.*:ov64b40) grep -q '^  - Af:$' "$tuning" ;;
-                0.8.*) if grep -q '^  - Af:$' "$tuning"; then
+                0.8.*:ov64b40|0.7.*:ov64b40) grep -q '^  - Af:$' "$tuning" ;;
+                0.8.*|0.7.*) if grep -q '^  - Af:$' "$tuning"; then
                     echo "ERROR: autofocus enabled for fixed-focus $sensor" >&2
                     exit 1
                 fi ;;

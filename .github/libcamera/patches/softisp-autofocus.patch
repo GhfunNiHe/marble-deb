@@ -31,7 +31,7 @@ index b649106..4ad21a7 100644
  			  const ControlList &sensorControls);
  
 -	int start();
-+	int start(const ControlList &controls);
++	int start(const ControlList *controls);
  	void stop();
  
  	void queueRequest(const uint32_t frame, const ControlList &controls);
@@ -135,282 +135,6 @@ index e42742e..276bb8c 100644
  	setSensorControls(libcamera.ControlList sensorControls);
  	paramsComputed(uint32 frame);
  	metadataReady(uint32 frame, libcamera.ControlList metadata);
-diff --git a/src/ipa/softisp/algorithms/af.cpp b/src/ipa/softisp/algorithms/af.cpp
-new file mode 100644
-index 0000000..4e2344b
---- /dev/null
-+++ b/src/ipa/softisp/algorithms/af.cpp
-@@ -0,0 +1,270 @@
-+/* SPDX-License-Identifier: LGPL-2.1-or-later */
-+/* Contrast-detect autofocus for SoftISP cameras with an ancillary VCM. */
-+
-+#include "algorithm.h"
-+
-+#include <algorithm>
-+#include <array>
-+#include <cmath>
-+#include <limits>
-+
-+#include <libcamera/base/log.h>
-+
-+#include <libcamera/control_ids.h>
-+
-+namespace libcamera {
-+
-+namespace ipa::softisp::algorithms {
-+
-+LOG_DEFINE_CATEGORY(IPASoftIspAf)
-+
-+class Af final : public Algorithm
-+{
-+public:
-+	int init(IPAContext &context, const ValueNode &tuning) override;
-+	void queueRequest(IPAContext &, uint32_t, IPAFrameContext &frameContext,
-+			  const ControlList &controls) override;
-+	void process(IPAContext &context, uint32_t frame, IPAFrameContext &frameContext,
-+		     const SwIspStats *stats, ControlList &metadata) override;
-+
-+private:
-+	void move(IPAContext &context, uint32_t frame, int32_t position);
-+	void scan(IPAContext &context, uint32_t frame, double score);
-+	void beginScan(IPAContext &context, uint32_t frame, bool retry = false);
-+	void finishScan(bool focused, double score);
-+
-+	enum class Phase { Settle, Coarse, Fine, Verify };
-+	Phase phase_ = Phase::Settle;
-+
-+	/* All actuator positions are V4L2 control units, never dioptres. */
-+	int32_t minimum_ = 0;
-+	int32_t maximum_ = 0;
-+	int32_t initial_ = 0;
-+	int32_t coarseStep_ = 0;
-+	int32_t step_ = 0;
-+	int32_t end_ = 0;
-+	int32_t position_ = 0;
-+	int32_t bestPosition_ = 0;
-+	int32_t mode_ = controls::AfModeContinuous;
-+	int32_t state_ = controls::AfStateIdle;
-+	int32_t pause_ = controls::AfPauseStateRunning;
-+	uint32_t movedAt_ = 0;
-+	unsigned int focusSamples_ = 0;
-+	unsigned int changes_ = 0;
-+	double coarseBest_ = 0;
-+	double best_ = 0;
-+	double worst_ = 0;
-+	double reference_ = 0;
-+	double focusScoreSum_ = 0;
-+	bool retried_ = false;
-+};
-+
-+int Af::init(IPAContext &context, const ValueNode &tuning)
-+{
-+	const auto &range = context.focusRange;
-+	if (range.minimum >= range.maximum)
-+		return 0;
-+
-+	minimum_ = tuning["minimum"].get<int32_t>(-1);
-+	maximum_ = tuning["maximum"].get<int32_t>(-1);
-+	initial_ = tuning["initial"].get<int32_t>(-1);
-+	if (minimum_ < 0 || minimum_ < range.minimum || maximum_ > range.maximum ||
-+	    initial_ <= minimum_ || initial_ >= maximum_) {
-+		LOG(IPASoftIspAf, Warning) << "Invalid autofocus range, disabling autofocus";
-+		return 0;
-+	}
-+
-+	coarseStep_ = std::max(1, (maximum_ - minimum_) / 4);
-+	context.ctrlMap[&controls::AfMode] = ControlInfo(
-+		std::array{ ControlValue(controls::AfModeAuto), ControlValue(controls::AfModeContinuous) },
-+		ControlValue(controls::AfModeContinuous));
-+	context.ctrlMap[&controls::AfTrigger] = ControlInfo(controls::AfTriggerValues,
-+							    ControlValue(controls::AfTriggerCancel));
-+	context.ctrlMap[&controls::AfPause] = ControlInfo(controls::AfPauseValues,
-+							  ControlValue(controls::AfPauseResume));
-+	LOG(IPASoftIspAf, Info) << "Enabled autofocus, DAC range " << minimum_ << ".." << maximum_;
-+	return 0;
-+}
-+
-+void Af::queueRequest(IPAContext &, uint32_t, IPAFrameContext &frameContext,
-+		      const ControlList &controls)
-+{
-+	frameContext.af.mode = controls.get(controls::AfMode);
-+	frameContext.af.trigger = controls.get(controls::AfTrigger);
-+	frameContext.af.pause = controls.get(controls::AfPause);
-+}
-+
-+void Af::move(IPAContext &context, uint32_t frame, int32_t position)
-+{
-+	position_ = position;
-+	movedAt_ = frame;
-+	focusSamples_ = 0;
-+	focusScoreSum_ = 0;
-+	context.focusRequest = position;
-+	LOG(IPASoftIspAf, Debug) << "Frame " << frame << ": set DAC " << position;
-+}
-+
-+void Af::beginScan(IPAContext &context, uint32_t frame, bool retry)
-+{
-+	state_ = controls::AfStateScanning;
-+	phase_ = Phase::Settle;
-+	retried_ = retry;
-+	step_ = coarseStep_;
-+	end_ = maximum_;
-+	bestPosition_ = initial_;
-+	coarseBest_ = 0;
-+	best_ = 0;
-+	worst_ = 2;
-+	changes_ = 0;
-+	move(context, frame, initial_);
-+}
-+
-+void Af::finishScan(bool focused, double score)
-+{
-+	state_ = focused ? controls::AfStateFocused : controls::AfStateFailed;
-+	reference_ = score;
-+	changes_ = 0;
-+	if (pause_ == controls::AfPauseStatePausing)
-+		pause_ = controls::AfPauseStatePaused;
-+}
-+
-+void Af::scan(IPAContext &context, uint32_t frame, double score)
-+{
-+	if (phase_ == Phase::Settle) {
-+		/* Discard the first sample while exposure settles. */
-+		phase_ = Phase::Coarse;
-+		move(context, frame, minimum_);
-+		return;
-+	}
-+
-+	/* A single settled sample locates the peak. Average the finer steps. */
-+	if (phase_ != Phase::Coarse) {
-+		focusScoreSum_ += score;
-+		if (++focusSamples_ < 2)
-+			return;
-+		score = focusScoreSum_ / focusSamples_;
-+	}
-+
-+	if (phase_ == Phase::Verify) {
-+		const double peak = std::max(coarseBest_, best_);
-+		bool focused = best_ > 1.05 * worst_ && score > 1.05 * worst_ &&
-+			       score >= 0.9 * peak;
-+
-+		/* A changing scene can invalidate a measured peak. Retry at most once. */
-+		if (peak > 1.05 * worst_ && !focused && score > 0 && !retried_ &&
-+		    pause_ == controls::AfPauseStateRunning) {
-+			beginScan(context, frame, true);
-+			return;
-+		}
-+		finishScan(focused, score);
-+		return;
-+	}
-+
-+	if (score > best_) {
-+		best_ = score;
-+		bestPosition_ = position_;
-+	}
-+	worst_ = std::min(worst_, score);
-+	if (position_ < end_) {
-+		move(context, frame, position_ + std::min(step_, end_ - position_));
-+		return;
-+	}
-+
-+	if (phase_ == Phase::Coarse && coarseStep_ >= 4 && best_ > 1.05 * worst_) {
-+		phase_ = Phase::Fine;
-+		/* Remeasure the coarse winner on equal terms with its neighbours. */
-+		coarseBest_ = best_;
-+		best_ = 0;
-+		step_ = coarseStep_ / 4;
-+		int32_t radius = coarseStep_ / 2;
-+		end_ = bestPosition_ + std::min(radius, maximum_ - bestPosition_);
-+		move(context, frame, std::max(minimum_, bestPosition_ - radius));
-+		return;
-+	}
-+
-+	phase_ = Phase::Verify;
-+	move(context, frame, best_ > 1.05 * worst_ ? bestPosition_ : initial_);
-+}
-+
-+void Af::process(IPAContext &context, uint32_t frame, IPAFrameContext &frameContext,
-+		 const SwIspStats *stats, ControlList &metadata)
-+{
-+	if (!coarseStep_)
-+		return;
-+
-+	const auto &request = frameContext.af;
-+	bool validMode = request.mode == controls::AfModeAuto || request.mode == controls::AfModeContinuous;
-+	if (context.resetFocus || (validMode && *request.mode != mode_)) {
-+		mode_ = validMode ? *request.mode : static_cast<int32_t>(controls::AfModeContinuous);
-+		context.resetFocus = false;
-+		pause_ = controls::AfPauseStateRunning;
-+		state_ = controls::AfStateIdle;
-+	}
-+
-+	if (context.focusError) {
-+		state_ = controls::AfStateFailed;
-+		if (pause_ == controls::AfPauseStatePausing)
-+			pause_ = controls::AfPauseStatePaused;
-+	} else if (mode_ == controls::AfModeAuto) {
-+		if (request.trigger == controls::AfTriggerStart && state_ != controls::AfStateScanning)
-+			beginScan(context, frame);
-+		else if (request.trigger == controls::AfTriggerCancel && state_ == controls::AfStateScanning)
-+			state_ = controls::AfStateIdle;
-+	} else if (mode_ == controls::AfModeContinuous) {
-+		if (request.pause == controls::AfPauseResume) {
-+			pause_ = controls::AfPauseStateRunning;
-+		} else if (request.pause == controls::AfPauseImmediate) {
-+			pause_ = controls::AfPauseStatePaused;
-+			/* Keep the current position, but do not mix samples across a pause. */
-+			focusSamples_ = 0;
-+			focusScoreSum_ = 0;
-+			changes_ = 0;
-+		} else if (request.pause == controls::AfPauseDeferred &&
-+			   pause_ != controls::AfPauseStatePaused) {
-+			pause_ = state_ == controls::AfStateScanning || state_ == controls::AfStateIdle
-+					 ? controls::AfPauseStatePausing : controls::AfPauseStatePaused;
-+		}
-+
-+		if (state_ == controls::AfStateIdle && pause_ != controls::AfPauseStatePaused)
-+			beginScan(context, frame);
-+	}
-+
-+	/* Stats arrive every fourth frame. Ignore frames already in flight at move time. */
-+	if (stats->valid && !context.focusError && pause_ != controls::AfPauseStatePaused &&
-+	    frame - movedAt_ >= 3) {
-+		double score = stats->lumaEnergy ? static_cast<double>(stats->gradientEnergy) /
-+						   stats->lumaEnergy : 0;
-+		const double fom = std::clamp(score * 1000000.0, 0.0,
-+					       static_cast<double>(std::numeric_limits<int32_t>::max()));
-+		metadata.set(controls::FocusFoM, static_cast<int32_t>(fom));
-+		LOG(IPASoftIspAf, Debug) << "Frame " << frame << ": DAC " << position_
-+					 << ", contrast " << score;
-+		if (state_ == controls::AfStateScanning) {
-+			if (stats->lumaEnergy) {
-+				scan(context, frame, score);
-+			} else {
-+				move(context, frame, initial_);
-+				finishScan(false, 0);
-+			}
-+		} else if (mode_ == controls::AfModeContinuous) {
-+			/* Require persistent scene change before disturbing a stable lens. */
-+			if (std::abs(score - reference_) > 0.25 * reference_) {
-+				if (++changes_ >= 3)
-+					beginScan(context, frame);
-+			} else {
-+				changes_ = 0;
-+			}
-+		}
-+	}
-+
-+	metadata.set(controls::AfMode, mode_);
-+	metadata.set(controls::AfState, state_);
-+	if (mode_ == controls::AfModeContinuous)
-+		metadata.set(controls::AfPauseState, pause_);
-+}
-+
-+REGISTER_IPA_ALGORITHM(Af, "Af")
-+
-+} /* namespace ipa::softisp::algorithms */
-+
-+} /* namespace libcamera */
 diff --git a/src/ipa/softisp/algorithms/meson.build b/src/ipa/softisp/algorithms/meson.build
 index d98f4b1..7d10771 100644
 --- a/src/ipa/softisp/algorithms/meson.build
@@ -517,7 +241,7 @@ index 00249a3..4e0aaee 100644
  	context_.sensorControls = configInfo.sensorControls;
  
  	/* Clear the IPA context before the streaming session. */
-@@ -209,8 +214,18 @@ int IPASoftIsp::configure(const IPAConfigInfo &configInfo, ControlInfoMap *ipaCo
+@@ -209,8 +214,12 @@ int IPASoftIsp::configure(const IPAConfigInfo &configInfo, ControlInfoMap *ipaCo
  	return 0;
  }
  
@@ -526,18 +250,12 @@ index 00249a3..4e0aaee 100644
  {
 +	context_.resetFocus = true;
 +	context_.focusRequest.reset();
-+	initialControls_.clear();
-+	if (context_.ctrlMap.count(&controls::AfMode)) {
-+		for (const auto *id : { &controls::AfMode, &controls::AfTrigger, &controls::AfPause }) {
-+			if (auto value = controls.get(*id))
-+				initialControls_.set(*id, *value);
-+		}
-+	}
++	initialControls_ = controls;
 +
  	return 0;
  }
  
-@@ -223,8 +238,12 @@ void IPASoftIsp::queueRequest(const uint32_t frame, const ControlList &controls)
+@@ -223,8 +232,12 @@ void IPASoftIsp::queueRequest(const uint32_t frame, const ControlList &controls)
  {
  	IPAFrameContext &frameContext = context_.frameContexts.alloc(frame);
  
@@ -551,7 +269,7 @@ index 00249a3..4e0aaee 100644
  }
  
  void IPASoftIsp::computeParams(const uint32_t frame)
-@@ -241,8 +260,9 @@ void IPASoftIsp::computeParams(const uint32_t frame)
+@@ -241,8 +254,9 @@ void IPASoftIsp::computeParams(const uint32_t frame)
  
  void IPASoftIsp::processStats(const uint32_t frame,
  			      [[maybe_unused]] const uint32_t bufferId,
@@ -562,7 +280,7 @@ index 00249a3..4e0aaee 100644
  	IPAFrameContext &frameContext = context_.frameContexts.get(frame);
  
  	std::tie(frameContext.sensor.exposure, frameContext.sensor.gain) =
-@@ -251,6 +271,10 @@ void IPASoftIsp::processStats(const uint32_t frame,
+@@ -251,6 +265,10 @@ void IPASoftIsp::processStats(const uint32_t frame,
  	ControlList metadata(controls::controls);
  	for (const auto &algo : algorithms())
  		algo->process(context_, frame, frameContext, stats_, metadata);
@@ -573,7 +291,7 @@ index 00249a3..4e0aaee 100644
  	metadataReady.emit(frame, metadata);
  
  	ControlList ctrls(context_.sensorControls);
-@@ -272,7 +296,7 @@ std::string IPASoftIsp::logPrefix() const
+@@ -272,7 +290,7 @@ std::string IPASoftIsp::logPrefix() const
  extern "C" {
  const struct IPAModuleInfo ipaModuleInfo = {
  	IPA_MODULE_API_VERSION,
@@ -608,7 +326,7 @@ index ba29753..a374868 100644
  			ret = data->converter_->start();
  		else if (data->swIsp_)
 -			ret = data->swIsp_->start();
-+			ret = data->swIsp_->start(controls ? *controls : ControlList{ controls::controls });
++			ret = data->swIsp_->start(controls);
  		else
  			ret = 0;
  
@@ -616,9 +334,10 @@ diff --git a/src/libcamera/software_isp/software_isp.cpp b/src/libcamera/softwar
 index 627625b..93a270a 100644
 --- a/src/libcamera/software_isp/software_isp.cpp
 +++ b/src/libcamera/software_isp/software_isp.cpp
-@@ -15,15 +15,19 @@
+@@ -15,15 +15,20 @@
  #include <sys/types.h>
  #include <unistd.h>
++#include <utility>
  
 +#include <linux/v4l2-controls.h>
 +
@@ -636,7 +355,7 @@ index 627625b..93a270a 100644
  #include "libcamera/internal/framebuffer.h"
  #include "libcamera/internal/software_isp/debayer_params.h"
  
-@@ -78,7 +82,7 @@ LOG_DEFINE_CATEGORY(SoftwareIsp)
+@@ -78,7 +83,7 @@ LOG_DEFINE_CATEGORY(SoftwareIsp)
   * \param[in] sensor Pointer to the CameraSensor instance owned by the pipeline handler
   * \param[out] ipaControls The IPA controls to update
   */
@@ -645,7 +364,7 @@ index 627625b..93a270a 100644
  			 ControlInfoMap *ipaControls)
  	: ispWorkerThread_("SWIspWorker"),
  	  dmaHeap_(DmaBufAllocator::DmaBufAllocatorFlag::CmaHeap |
-@@ -104,6 +108,7 @@ SoftwareIsp::SoftwareIsp(PipelineHandler *pipe, const CameraSensor *sensor,
+@@ -104,6 +109,7 @@ SoftwareIsp::SoftwareIsp(PipelineHandler *pipe, const CameraSensor *sensor,
  		return;
  	}
  	stats->statsReady.connect(this, &SoftwareIsp::statsReady);
@@ -653,7 +372,7 @@ index 627625b..93a270a 100644
  
  #if HAVE_DEBAYER_EGL
  	const GlobalConfiguration &configuration = cm._d()->configuration();
-@@ -135,7 +140,8 @@ SoftwareIsp::SoftwareIsp(PipelineHandler *pipe, const CameraSensor *sensor,
+@@ -135,7 +141,8 @@ SoftwareIsp::SoftwareIsp(PipelineHandler *pipe, const CameraSensor *sensor,
  	debayer_->inputBufferReady.connect(this, &SoftwareIsp::inputReady);
  	debayer_->outputBufferReady.connect(this, &SoftwareIsp::outputReady);
  
@@ -663,7 +382,7 @@ index 627625b..93a270a 100644
  	if (!ipa_) {
  		LOG(SoftwareIsp, Error)
  			<< "Creating IPA for software ISP failed";
-@@ -157,11 +163,20 @@ SoftwareIsp::SoftwareIsp(PipelineHandler *pipe, const CameraSensor *sensor,
+@@ -157,11 +164,20 @@ SoftwareIsp::SoftwareIsp(PipelineHandler *pipe, const CameraSensor *sensor,
  		return;
  	}
  
@@ -684,14 +403,14 @@ index 627625b..93a270a 100644
  			 ipaControls,
  			 &ccmEnabled_,
  			 &lscEnabled_);
-@@ -171,6 +186,16 @@ SoftwareIsp::SoftwareIsp(PipelineHandler *pipe, const CameraSensor *sensor,
+@@ -171,6 +187,16 @@ SoftwareIsp::SoftwareIsp(PipelineHandler *pipe, const CameraSensor *sensor,
  		return;
  	}
  
 +	if (lens && ipaControls->count(&controls::AfMode)) {
 +		statsCpu->enableFocusStats();
 +		ipa_->setFocus.connect(this, [this, lens](int32_t position) {
-+			if (!focusError_ && lens->setFocusPosition(position) < 0) {
++			if (lens->setFocusPosition(position) < 0) {
 +				focusError_ = true;
 +				LOG(SoftwareIsp, Warning) << "Lens write failed at DAC " << position;
 +			}
@@ -701,16 +420,16 @@ index 627625b..93a270a 100644
  	ipa_->paramsComputed.connect(this, &SoftwareIsp::saveIspParams);
  	ipa_->metadataReady.connect(this,
  				    [this](uint32_t frame, const ControlList &metadata) {
-@@ -210,7 +235,7 @@ void SoftwareIsp::processStats(const uint32_t frame, const uint32_t bufferId,
+@@ -210,7 +236,7 @@ void SoftwareIsp::processStats(const uint32_t frame, const uint32_t bufferId,
  			       const ControlList &sensorControls)
  {
  	ASSERT(ipa_);
 -	ipa_->processStats(frame, bufferId, sensorControls);
-+	ipa_->processStats(frame, bufferId, sensorControls, focusError_);
++	ipa_->processStats(frame, bufferId, sensorControls, std::exchange(focusError_, false));
  }
  
  /**
-@@ -375,11 +400,13 @@ int SoftwareIsp::queueBuffers(uint32_t frame, FrameBuffer *input,
+@@ -375,11 +401,22 @@ int SoftwareIsp::queueBuffers(uint32_t frame, FrameBuffer *input,
  
  /**
   * \brief Starts the Software ISP streaming operation
@@ -718,11 +437,20 @@ index 627625b..93a270a 100644
   * \return 0 on success, any other value indicates an error
   */
 -int SoftwareIsp::start()
-+int SoftwareIsp::start(const ControlList &controls)
++int SoftwareIsp::start(const ControlList *controls)
  {
 -	int ret = ipa_->start();
 +	focusError_ = false;
-+	int ret = ipa_->start(controls);
++	/* Only pass AF controls with a known ID map across the IPA boundary. */
++	ControlList initial(controls::controls);
++	if (controls) {
++		for (const auto *id : { &controls::AfMode, &controls::AfTrigger, &controls::AfPause }) {
++			if (auto value = controls->get(*id))
++				initial.set(*id, *value);
++		}
++	}
++
++	int ret = ipa_->start(initial);
  	if (ret)
  		return ret;
  
