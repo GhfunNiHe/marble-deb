@@ -21,9 +21,9 @@ TUNING_SENSORS = {
 
 def revision(version):
     if version.startswith("0.8.0-"):
-        return "+marble12"
+        return "+marble13"
     if version.startswith("0.7."):
-        return "+marble10"
+        return "+marble11"
     return "+marble7"
 
 
@@ -314,6 +314,8 @@ def prepare(target, work):
         isp_changes += ("  * Cover near subjects with the OV64B40 focus scan, verify the best\n"
                         "    position and suppress lens motion in dark frames.\n"
                         "  * Centre EGL statistics on the sensor for scaled previews.\n"
+                        "  * Sample up to 64 Bayer row pairs across the EGL metering window\n"
+                        "    to reduce stalls during high-resolution preview.\n"
                         "  * Stop accepting frames before shutting down the isolated IPA.\n")
         isp_changes += ("  * Apply fixed frame durations at sensor startup for RAW capture and\n"
                         "    software ISP streams. Restore the sensor default on stop.\n")

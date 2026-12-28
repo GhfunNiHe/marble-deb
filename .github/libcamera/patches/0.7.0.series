@@ -8,6 +8,7 @@ egl-release-imported-images.patch
 egl-reset-context.patch
 soft-simple-autofocus.patch
 egl-center-statistics.patch
+egl-sample-statistics.patch
 simple-stop-requests.patch
 simple-raw-sensor-info.patch
 simple-frame-duration.patch
