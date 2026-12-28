@@ -5,3 +5,4 @@ sensor-ccm-softisp.patch
 softisp-autofocus.patch
 egl-center-statistics.patch
 simple-stop-requests.patch
+simple-frame-duration.patch

@@ -1,0 +1,145 @@
+Subject: [PATCH] pipeline: simple: apply fixed start intervals to raw sensors
+
+libcamera 0.7.0 and 0.8.0. Fixed FrameDurationLimits at Camera::start()
+need to program VBLANK before STREAMON even when the application bypasses
+the software ISP. Use the active sensor timing, quantize to whole lines
+and report the applied interval in request metadata. Reset the default on
+normal stop and on subsequent startup failures. Leave variable line length
+and variable-rate requests to their existing handling.
+
+Origin: vendor
+Forwarded: no
+
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <iterator>
+ #include <list>
+ #include <map>
+@@ -349,6 +350,13 @@
+ 
+ 	std::unique_ptr<DelayedControls> delayedCtrls_;
+ 
++	void configureFrameDuration(const IPACameraSensorInfo &info);
++	int setFrameDuration(const ControlList *controls);
++	void resetFrameDuration();
++	double lineDurationUs_ = 0;
++	uint32_t sensorHeight_ = 0;
++	int64_t frameDurationUs_ = 0;
++
+ 	std::vector<std::unique_ptr<FrameBuffer>> conversionBuffers_;
+ 	struct RequestOutputs {
+ 		Request *request;
+@@ -874,6 +882,63 @@
+ 	return 0;
+ }
+ 
++void SimpleCameraData::configureFrameDuration(const IPACameraSensorInfo &info)
++{
++	lineDurationUs_ = 0;
++	const auto *vblank = sensor_->device()->controlInfo(V4L2_CID_VBLANK);
++	if (!vblank || (vblank->flags & V4L2_CTRL_FLAG_READ_ONLY) || vblank->step != 1 ||
++	    !info.pixelRate || !info.minLineLength || info.minLineLength != info.maxLineLength)
++		return;
++
++	lineDurationUs_ = info.minLineLength * 1e6 / info.pixelRate;
++	sensorHeight_ = info.outputSize.height;
++
++	/* RAW-only configurations skip the IPA control map update. */
++	ControlInfoMap::Map map(controlInfo_.begin(), controlInfo_.end());
++	map[&controls::FrameDurationLimits] = ControlInfo{
++		static_cast<int64_t>(info.minFrameLength * lineDurationUs_),
++		static_cast<int64_t>(info.maxFrameLength * lineDurationUs_),
++	};
++	controlInfo_ = ControlInfoMap(std::move(map), controls::controls);
++}
++
++int SimpleCameraData::setFrameDuration(const ControlList *controls)
++{
++	if (!lineDurationUs_ || !controls)
++		return 0;
++
++	/* A fixed interval applies to the entire streaming session. */
++	auto limits = controls->get(controls::FrameDurationLimits);
++	if (!limits || limits->front() != limits->back() || limits->front() <= 0)
++		return 0;
++
++	const ControlInfo &range = sensor_->controls().at(V4L2_CID_VBLANK);
++	double blank = std::clamp<double>(limits->front() / lineDurationUs_ - sensorHeight_,
++					  range.min().get<int32_t>(), range.max().get<int32_t>());
++	ControlList ctrls(sensor_->controls());
++	ctrls.set(V4L2_CID_VBLANK, static_cast<int32_t>(std::lround(blank)));
++	int ret = sensor_->setControls(&ctrls);
++	if (ret)
++		return ret;
++
++	int32_t applied = ctrls.get(V4L2_CID_VBLANK).get<int32_t>();
++	frameDurationUs_ = std::llround((sensorHeight_ + applied) * lineDurationUs_);
++	return 0;
++}
++
++void SimpleCameraData::resetFrameDuration()
++{
++	if (!frameDurationUs_)
++		return;
++
++	/* Re-selecting the same sensor mode may leave VBLANK unchanged. */
++	ControlList ctrls(sensor_->controls());
++	ctrls.set(V4L2_CID_VBLANK, sensor_->controls().at(V4L2_CID_VBLANK).def());
++	if (sensor_->setControls(&ctrls))
++		LOG(SimplePipeline, Error) << "Failed to restore the default frame interval";
++	frameDurationUs_ = 0;
++}
++
+ void SimpleCameraData::imageBufferReady(FrameBuffer *buffer)
+ {
+ 	SimplePipelineHandler *pipe = SimpleCameraData::pipe();
+@@ -992,3 +1057,10 @@
+ 
++	/* The IPA estimates frame length independently of the hardware setting. */
++	if (frameDurationUs_) {
++		ControlList &metadata = request->_d()->metadata();
++		metadata.set(controls::FrameDuration, frameDurationUs_);
++		metadata.set(controls::FrameDurationLimits, { frameDurationUs_, frameDurationUs_ });
++	}
++
+ 	frameInfo_.destroy(info->frame);
+ 	pipe()->completeRequest(request);
+@@ -1626,6 +1698,9 @@
+ 			data->rawStream_ = &data->streams_[i];
+ 	}
+ 
++	if (data->swIsp_)
++		data->configureFrameDuration(sensorInfo);
++
+ 	if (outputCfgs.empty())
+ 		return 0;
+ 
+@@ -1698,6 +1773,15 @@
+ 		return ret;
+ 	}
+ 
++	/* Set the frame length before the first capture and exposure readback. */
++	ret = data->setFrameDuration(controls);
++	if (ret) {
++		video->releaseBuffers();
++		data->conversionBuffers_.clear();
++		releasePipeline(data);
++		return ret;
++	}
++
+ 	video->bufferReady.connect(data, &SimpleCameraData::imageBufferReady);
+ 
+ 	data->delayedCtrls_->reset();
+@@ -1762,6 +1846,7 @@
+ 	}
+ 
+ 	video->streamOff();
++	data->resetFrameDuration();
+ 	video->releaseBuffers();
+ 
+ 	data->frameInfo_.clear();

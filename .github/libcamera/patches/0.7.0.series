@@ -9,3 +9,5 @@ egl-reset-context.patch
 soft-simple-autofocus.patch
 egl-center-statistics.patch
 simple-stop-requests.patch
+simple-raw-sensor-info.patch
+simple-frame-duration.patch
