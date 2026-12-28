@@ -7,3 +7,4 @@ egl-center-statistics.patch
 egl-sample-statistics.patch
 simple-stop-requests.patch
 simple-frame-duration.patch
+simple-camss-probe.patch

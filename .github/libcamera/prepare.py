@@ -21,9 +21,9 @@ TUNING_SENSORS = {
 
 def revision(version):
     if version.startswith("0.8.0-"):
-        return "+marble14"
+        return "+marble15"
     if version.startswith("0.7."):
-        return "+marble12"
+        return "+marble13"
     return "+marble7"
 
 
@@ -320,6 +320,7 @@ def prepare(target, work):
         isp_changes += ("  * Apply fixed frame durations at sensor startup for RAW capture and\n"
                         "    software ISP streams. Restore the sensor default on stop.\n"
                         "  * Refresh auto-exposure limits when selecting a frame interval.\n")
+        isp_changes += "  * Preserve active CAMSS links and sensor modes during enumeration.\n"
     changelog.write_text(
         f"libcamera ({version}) {target.split('-', 1)[1]}; urgency=medium\n\n"
         + isp_changes +
