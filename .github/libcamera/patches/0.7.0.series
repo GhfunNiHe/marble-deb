@@ -12,5 +12,9 @@ egl-sample-statistics.patch
 simple-stop-requests.patch
 soft-simple-stop.patch
 simple-raw-sensor-info.patch
+simple-frame-duration-common.patch
 simple-frame-duration.patch
 simple-camss-probe.patch
+egl-cache-input-mappings-0.7.patch
+soft-simple-input-stride.patch
+simple-input-stride.patch

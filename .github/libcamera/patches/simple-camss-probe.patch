@@ -1,28 +1,28 @@
 Subject: [PATCH] pipeline: simple: defer CAMSS link setup until configuration
 
-libcamera 0.7.0 and 0.8.0. Camera enumeration runs before acquire() locks
-the media device. Changing links there can disrupt another client's
-configuration or fail with EBUSY while it streams. CAMSS propagates TRY
-formats through each subdevice without enabled links. Use TRY on the sensor
-as well and keep the explicit link refresh for configure().
+Camera enumeration runs before acquire() locks the media device. Changing
+links there can disrupt another client's configuration or fail with
+EBUSY while it streams. CAMSS propagates TRY formats through each
+subdevice without enabled links. Use TRY on the sensor as well and keep
+the explicit link refresh for configure().
 
 Origin: vendor
 Forwarded: no
 
 --- a/src/libcamera/pipeline/simple/simple.cpp
 +++ b/src/libcamera/pipeline/simple/simple.cpp
-@@ -375,6 +375,11 @@
- 	void tryPipeline(unsigned int code, const Size &size);
- 	static std::vector<const MediaPad *> routedSourcePads(MediaPad *sink);
+@@ -287,6 +287,11 @@
+ 	bool isValid() const { return sensor_ != nullptr; }
+ 	SimplePipelineHandler *pipe();
  
-+	bool canProbeUnlinked() const
++	bool isCamss() const
 +	{
 +		return sensor_->entity()->device()->driver() == "qcom-camss";
 +	}
 +
- 	void tryCompleteRequest(Request *request);
- 	void conversionInputDone(FrameBuffer *buffer);
- 	void conversionOutputDone(FrameBuffer *buffer);
+ 	int init();
+ 	int setupLinks();
+ 	int setupFormats(V4L2SubdeviceFormat *format,
 @@ -643,12 +648,15 @@
  	ASSERT(video_);
  
@@ -37,7 +37,7 @@ Forwarded: no
 +	 * doesn't, so leave its shared links untouched until configure(),
 +	 * after the camera has been acquired.
 +	 */
-+	if (!canProbeUnlinked()) {
++	if (!isCamss()) {
 +		ret = setupLinks();
 +		if (ret < 0)
 +			return ret;
@@ -45,12 +45,12 @@ Forwarded: no
  
  	/*
  	 * Generate the list of possible pipeline configurations by trying each
-@@ -834,8 +842,11 @@
+@@ -894,8 +902,11 @@
  	 * Configure the format on the sensor output and propagate it through
  	 * the pipeline.
  	 */
 -	ret = sensor_->setFormat(format, transform);
-+	if (whence == V4L2Subdevice::TryFormat && canProbeUnlinked())
++	if (whence == V4L2Subdevice::TryFormat && isCamss())
 +		ret = sensor_->tryFormat(format);
 +	else
 +		ret = sensor_->setFormat(format, transform);

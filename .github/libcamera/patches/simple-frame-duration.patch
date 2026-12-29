@@ -14,96 +14,7 @@ Forwarded: no
 
 --- a/src/libcamera/pipeline/simple/simple.cpp
 +++ b/src/libcamera/pipeline/simple/simple.cpp
-@@ -7,6 +7,7 @@
-  */
- 
- #include <algorithm>
-+#include <cmath>
- #include <iterator>
- #include <list>
- #include <map>
-@@ -349,6 +350,13 @@
- 
- 	std::unique_ptr<DelayedControls> delayedCtrls_;
- 
-+	void configureFrameDuration(const IPACameraSensorInfo &info);
-+	int setFrameDuration(const ControlList *controls);
-+	void resetFrameDuration();
-+	double lineDurationUs_ = 0;
-+	IPACameraSensorInfo sensorInfo_;
-+	int64_t frameDurationUs_ = 0;
-+
- 	std::vector<std::unique_ptr<FrameBuffer>> conversionBuffers_;
- 	struct RequestOutputs {
- 		Request *request;
-@@ -874,6 +882,66 @@
- 	return 0;
- }
- 
-+void SimpleCameraData::configureFrameDuration(const IPACameraSensorInfo &info)
-+{
-+	lineDurationUs_ = 0;
-+	const auto *vblank = sensor_->device()->controlInfo(V4L2_CID_VBLANK);
-+	if (!vblank || (vblank->flags & V4L2_CTRL_FLAG_READ_ONLY) || vblank->step != 1 ||
-+	    !info.pixelRate || !info.minLineLength || info.minLineLength != info.maxLineLength)
-+		return;
-+
-+	lineDurationUs_ = info.minLineLength * 1e6 / info.pixelRate;
-+	sensorInfo_ = info;
-+
-+	/* RAW-only configurations skip the IPA control map update. */
-+	ControlInfoMap::Map map(controlInfo_.begin(), controlInfo_.end());
-+	map[&controls::FrameDurationLimits] = ControlInfo{
-+		static_cast<int64_t>(info.minFrameLength * lineDurationUs_),
-+		static_cast<int64_t>(info.maxFrameLength * lineDurationUs_),
-+	};
-+	controlInfo_ = ControlInfoMap(std::move(map), controls::controls);
-+}
-+
-+int SimpleCameraData::setFrameDuration(const ControlList *controls)
-+{
-+	if (!lineDurationUs_ || !controls)
-+		return 0;
-+
-+	/* A fixed interval applies to the entire streaming session. */
-+	auto limits = controls->get(controls::FrameDurationLimits);
-+	if (!limits || limits->front() != limits->back() || limits->front() <= 0)
-+		return 0;
-+
-+	const ControlInfo &range = sensor_->controls().at(V4L2_CID_VBLANK);
-+	double blank = std::clamp<double>(limits->front() / lineDurationUs_ - sensorInfo_.outputSize.height,
-+					  range.min().get<int32_t>(), range.max().get<int32_t>());
-+	ControlList ctrls(sensor_->controls());
-+	ctrls.set(V4L2_CID_VBLANK, static_cast<int32_t>(std::lround(blank)));
-+	int ret = sensor_->setControls(&ctrls);
-+	if (ret)
-+		return ret;
-+
-+	/* VBLANK can change the driver's exposure range. */
-+	sensor_->device()->updateControlInfo();
-+	int32_t applied = ctrls.get(V4L2_CID_VBLANK).get<int32_t>();
-+	frameDurationUs_ = std::llround((sensorInfo_.outputSize.height + applied) * lineDurationUs_);
-+	return 0;
-+}
-+
-+void SimpleCameraData::resetFrameDuration()
-+{
-+	if (!frameDurationUs_)
-+		return;
-+
-+	/* Re-selecting the same sensor mode may leave VBLANK unchanged. */
-+	ControlList ctrls(sensor_->controls());
-+	ctrls.set(V4L2_CID_VBLANK, sensor_->controls().at(V4L2_CID_VBLANK).def());
-+	if (sensor_->setControls(&ctrls))
-+		LOG(SimplePipeline, Error) << "Failed to restore the default frame interval";
-+	sensor_->device()->updateControlInfo();
-+	frameDurationUs_ = 0;
-+}
-+
- void SimpleCameraData::imageBufferReady(FrameBuffer *buffer)
- {
- 	SimplePipelineHandler *pipe = SimpleCameraData::pipe();
-@@ -992,3 +1060,10 @@
+@@ -1060,3 +1060,10 @@
  
 +	/* The IPA estimates frame length independently of the hardware setting. */
 +	if (frameDurationUs_) {
@@ -114,7 +25,7 @@ Forwarded: no
 +
  	frameInfo_.destroy(info->frame);
  	pipe()->completeRequest(request);
-@@ -1626,6 +1701,9 @@
+@@ -1694,6 +1701,9 @@
  			data->rawStream_ = &data->streams_[i];
  	}
  
@@ -124,7 +35,7 @@ Forwarded: no
  	if (outputCfgs.empty())
  		return 0;
  
-@@ -1698,6 +1776,18 @@
+@@ -1766,6 +1776,18 @@
  		return ret;
  	}
  
@@ -143,7 +54,7 @@ Forwarded: no
  	video->bufferReady.connect(data, &SimpleCameraData::imageBufferReady);
  
  	data->delayedCtrls_->reset();
-@@ -1762,6 +1852,7 @@
+@@ -1830,6 +1852,7 @@
  	}
  
  	video->streamOff();

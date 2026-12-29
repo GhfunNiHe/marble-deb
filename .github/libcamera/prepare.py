@@ -23,8 +23,8 @@ def revision(version):
     if version.startswith("0.8.0-"):
         return "+marble17"
     if version.startswith("0.7."):
-        return "+marble13"
-    return "+marble7"
+        return "+marble14"
+    return "+marble8"
 
 
 def download(url, path, digest):
@@ -308,20 +308,29 @@ def prepare(target, work):
     isp_changes = ("  * Release EGL resources and DMA buffers when the camera stops.\n"
                    "  * Fix coarse analogue gain steps and unity gain in the software ISP.\n"
                    if upstream.startswith("0.7.") else "")
-    date = "Wed, 23 Dec 2026 00:00:00 +0800"
+    date = ("Mon, 28 Dec 2026 00:00:00 +0800" if upstream == "0.8.0" else
+            "Tue, 29 Dec 2026 00:00:00 +0800")
+    if upstream == "0.4.0":
+        isp_changes += "  * Fix a race applying CPU affinity during thread startup.\n"
+        isp_changes += "  * Keep single CAMSS RAW streams in the capture format.\n"
+        isp_changes += ("  * Advance coarse analogue gain steps in the software ISP.\n"
+                        "  * Drain the software ISP before cancelling pending requests.\n")
     if upstream.startswith(("0.7.", "0.8.")):
-        date = "Mon, 28 Dec 2026 00:00:00 +0800"
         isp_changes += ("  * Cover near subjects with the OV64B40 focus scan, verify the best\n"
                         "    position and suppress lens motion in dark frames.\n"
                         "  * Centre EGL statistics on the sensor for scaled previews.\n"
                         "  * Sample up to 64 Bayer row pairs across the EGL metering window\n"
                         "    to reduce stalls during high-resolution preview.\n"
                         "  * Stop accepting frames before shutting down the isolated IPA.\n")
+    if upstream == "0.2.0":
+        isp_changes += ("  * Apply fixed frame durations at CAMSS sensor startup and restore\n"
+                        "    the default on stop.\n")
+    else:
         isp_changes += ("  * Apply fixed frame durations at sensor startup for RAW capture and\n"
                         "    software ISP streams. Restore the sensor default on stop.\n"
                         "  * Refresh auto-exposure limits when selecting a frame interval.\n")
-        isp_changes += "  * Preserve active CAMSS links and sensor modes during enumeration.\n"
-    if upstream == "0.8.0":
+    isp_changes += "  * Preserve active CAMSS links and sensor modes during enumeration.\n"
+    if upstream.startswith(("0.7.", "0.8.")):
         isp_changes += "  * Reuse RAW buffer mappings for EGL statistics until stream stop.\n"
         isp_changes += "  * Request the software ISP stride for internal multi-planar capture.\n"
     changelog.write_text(
