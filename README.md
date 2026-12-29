@@ -77,9 +77,9 @@ rootfs 产物中还包含 `SHA256SUMS`，可以在刷机前校验镜像完整性
 | **root_partition** | rootfs 所在 GPT 分区的标签。该值会写入 `fstab`，并由内核包的 `postinst` 同步到 `extlinux.conf` 的 `root=`。必须与实际分区标签一致。 | GPT 分区标签 | `linux` |
 | **deb_repo** | 发布设备 `.deb` 的 GitHub 仓库。 | `owner/repository` | `GhfunNiHe/marble-deb-packages` |
 | **deb_release** | 拉取设备 `.deb` 的 Release 标签。`latest` 表示最新 Release。 | Release 标签 | `latest` |
-| **extra_deb_urls** | 额外 `.deb` 的下载地址，一行一个。 | 有效的 `.deb` URL | 空 |
+| **extra_deb_urls** | 外部 DEB 包的 HTTP 或 HTTPS 下载链接。多个链接仅用英文分号 `;` 分隔，不加空格。 | `https://example.org/a.deb;https://example.org/b.deb` | 空 |
 | **publish_release** | 构建成功后是否发布 GitHub Release。 | `true` / `false` | `true` |
-| **extra_packages** | 追加安装到基础软件包集合中的软件包，以空格分隔。 | 软件包名称 | 空 |
+| **extra_packages** | 随基础软件包一起安装的额外软件包。多个包名仅用英文分号 `;` 分隔，不加空格。 | `git;htop;tmux` | 空 |
 | **enable_adbd** | 是否安装并启用早期启动的 USB ADB 调试服务（`adbd`，FunctionFS `0x18d1:0x4ee7`）。仅在 USB 外设模式下绑定 UDC，不写入 Type-C 角色开关，完整保留 USB OTG 主机模式自动切换。Debian `trixie` 及更新版本、Ubuntu `resolute` 及更新版本官方源原生提供 `adbd`；Ubuntu `noble`（24.04）官方源不含该包（需使用更新版本或通过 `extra_deb_urls` 提供）。 | `true` / `false` | `false` |
 | **fxxk_snap** | 仅 Ubuntu：是否阻止并清除 `snapd`，并从 mozillateam PPA 安装 deb 版 Firefox。关闭时不添加该 PPA、不安装 Firefox，也不阻止或清除 `snapd`。 | `true` / `false` | — / `true` |
 

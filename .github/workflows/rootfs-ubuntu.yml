@@ -81,7 +81,7 @@ on:
         default: 'apt'
 
       extra_deb_urls:
-        description: '额外 .deb 链接，每行一个（可选） / Extra .deb URLs, one per line (optional)'
+        description: '外部 DEB 包链接（可选），仅用英文分号 ; 分隔，不加空格 / Extra .deb URLs (optional), semicolons only, no spaces'
         type: string
         default: ''
 
@@ -91,7 +91,7 @@ on:
         default: true
 
       extra_packages:
-        description: '追加到基础包集的额外软件包，空格分隔（可选） / Extra packages appended to the base set (optional, space separated)'
+        description: '额外软件包（可选），仅用英文分号 ; 分隔，不加空格 / Extra packages (optional), semicolons only, no spaces (git;htop)'
         type: string
         default: ''
 
@@ -124,7 +124,30 @@ jobs:
         uses: actions/checkout@v7
 
       - name: "Verify Arguments"
+        env:
+          EXTRA_PACKAGES: ${{ inputs.extra_packages }}
+          EXTRA_DEB_URLS: ${{ inputs.extra_deb_urls }}
         run: |
+          parse_list() {
+            local name=$1 value=$2 pattern=$3 entry index=0
+            local whitespace=$'[[:space:][:cntrl:]\u00a0\u2007\u202f]'
+            [[ -n $value ]] || return 0
+            # Terminate the last entry too, so a trailing semicolon produces an empty entry.
+            while IFS= read -r -d ';' entry; do
+              index=$((index + 1))
+              if [[ $entry =~ $whitespace || ! $entry =~ $pattern || $entry == *://*://* ]]; then
+                echo "::error::Invalid $name entry $index. Separate entries with ';' only, without spaces." >&2
+                exit 1
+              fi
+              printf '%s\n' "$entry"
+            done <<< "$value;"
+          }
+          package='^[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?([=/][A-Za-z0-9.+:~-]+)?$'
+          host='([[:alnum:]_.-]+|\[[[:xdigit:]:.]+\])(:[0-9]+)?'
+          deb_url="^[Hh][Tt][Tt][Pp][Ss]?://([^/?#@]+@)?$host([/?#].*)?$"
+          parse_list extra_packages "$EXTRA_PACKAGES" "$package" > "$RUNNER_TEMP/extra-packages"
+          parse_list extra_deb_urls "$EXTRA_DEB_URLS" "$deb_url" > "$RUNNER_TEMP/extra-deb-urls"
+
           if [[ "${{ inputs.image_size }}" =~ ^[0-9]+[MG]?$ ]]; then
             echo "✓ image_size=${{ inputs.image_size }}"
           else
@@ -146,7 +169,7 @@ jobs:
           if [ "$esp_mib" -gt 128 ]; then
             echo "::warning::esp_size=$esp_size exceeds marble's 128M esp partition"
           fi
-          if [ "${{ inputs.enable_adbd }}" = 'true' ] && [ "${{ inputs.distro_suite }}" = 'noble' ] && [ -z "${{ inputs.extra_deb_urls }}" ]; then
+          if [ "${{ inputs.enable_adbd }}" = 'true' ] && [ "${{ inputs.distro_suite }}" = 'noble' ] && [ ! -s "$RUNNER_TEMP/extra-deb-urls" ]; then
             echo "::error::enable_adbd=true requires the 'adbd' package, which Ubuntu noble (24.04) does not ship; use resolute/stonking, Debian trixie+, or provide adbd DEBs via extra_deb_urls"
             exit 1
           fi
@@ -224,11 +247,13 @@ jobs:
         if: ${{ inputs.extra_deb_urls != '' }}
         run: |
           mkdir -p debs
+          index=0
           while IFS= read -r url; do
-            [ -n "$url" ] || continue
-            echo "  fetching $url"
-            curl -fsSL -O --output-dir debs "$url"
-          done <<< "${{ inputs.extra_deb_urls }}"
+            index=$((index + 1))
+            echo "  Downloading extra_deb_urls entry $index"
+            deb=$(mktemp --suffix=.deb debs/extra.XXXXXXXX)
+            curl -fsSL --globoff --output "$deb" -- "$url"
+          done < "$RUNNER_TEMP/extra-deb-urls"
           ls -lh debs
           echo "✓ Extra .debs downloaded"
 
@@ -359,15 +384,18 @@ jobs:
 
       - name: "Install Base Packages"
         run: |
+          mapfile -t extra_packages < "$RUNNER_TEMP/extra-packages"
           sudo chroot "$ROOTFS_MOUNT" apt-get update
-          pkgs="systemd systemd-sysv
+          pkgs=(
+            systemd systemd-sysv
             sudo vim nano wget curl rsync less
             openssh-server wpasupplicant dbus
             ca-certificates chrony iw lm-sensors wireless-regdb
             net-tools iproute2 usbutils kmod e2fsprogs dosfstools util-linux gstreamer1.0-tools
             bluez zram-tools feedbackd qrtr-tools rmtfs tqftpserv
-            libglib2.0-0t64 libprotobuf-c1 libqmi-glib5 libmbim-glib4 libyaml-0-2"
-          sudo chroot "$ROOTFS_MOUNT" apt-get install -y $pkgs ${{ inputs.extra_packages }}
+            libglib2.0-0t64 libprotobuf-c1 libqmi-glib5 libmbim-glib4 libyaml-0-2
+          )
+          sudo chroot "$ROOTFS_MOUNT" apt-get install -y "${pkgs[@]}" "${extra_packages[@]}"
           echo "✓ Base packages installed"
 
       - name: "Start system D-Bus"

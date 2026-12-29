@@ -77,9 +77,9 @@ The following inputs are available when running either workflow through `workflo
 | **root_partition** | GPT partition label containing the rootfs. The value is written to `fstab`, and the kernel package's `postinst` copies it to `root=` in `extlinux.conf`. It must match the actual partition label. | GPT partition label | `linux` |
 | **deb_repo** | GitHub repository that publishes the device `.deb` packages. | `owner/repository` | `GhfunNiHe/marble-deb-packages` |
 | **deb_release** | Release tag from which to download the device `.deb` packages. `latest` means the newest release. | release tag | `latest` |
-| **extra_deb_urls** | Additional `.deb` download URLs, one per line. | valid `.deb` URL | empty |
+| **extra_deb_urls** | External HTTP or HTTPS download URLs for `.deb` packages. Separate URLs with semicolons (`;`) only, without spaces. | `https://example.org/a.deb;https://example.org/b.deb` | empty |
 | **publish_release** | Whether to publish a GitHub Release after a successful build. | `true` / `false` | `true` |
-| **extra_packages** | Additional packages appended to the base package set, separated by spaces. | package names | empty |
+| **extra_packages** | Extra packages to install with the base set. Separate names with semicolons (`;`) only, without spaces. | `git;htop;tmux` | empty |
 | **enable_adbd** | Whether to preinstall and enable early-boot USB ADB debugging (`adbd` over FunctionFS `0x18d1:0x4ee7`). Binds the UDC only in peripheral mode without overriding the Type-C role switch, preserving automatic USB OTG host/peripheral switching. Packaged natively in Debian `trixie`+ and Ubuntu `resolute`+; Ubuntu `noble` (24.04) does not ship `adbd` in its archive (use a newer suite or supply DEBs via `extra_deb_urls`). | `true` / `false` | `false` |
 | **fxxk_snap** | Ubuntu only: whether to block and purge `snapd` and install the deb Firefox from the mozillateam PPA. When disabled, the PPA is not added, Firefox is not installed, and `snapd` is neither blocked nor purged. | `true` / `false` | — / `true` |
 
