@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Variables in single quotes are evaluated by the target shell or dpkg-query.
+# shellcheck disable=SC2016
 # Install the marble device DEB set with the target distribution's own APT
 # resolver and verify the result. This script is shared by the Debian and
 # Ubuntu rootfs workflows and by the cross-distribution install test.
@@ -18,6 +20,8 @@
 #   ROOTFS_MOUNT  target root (chroot mode). Unset = operate on the current
 #                 root, used by the container install tests.
 #   DEB_DIR       directory holding the downloaded DEBs (default: debs).
+
+set -euo pipefail
 
 ROOTFS_MOUNT="${ROOTFS_MOUNT:-}"
 DEB_DIR="${DEB_DIR:-debs}"
@@ -69,6 +73,28 @@ else
     stage_host="$STAGE_DIR"
 fi
 
+verify_package() {
+    local name=$1 version=$2 actual
+    actual=$(run_target dpkg-query -W -f='${db:Status-Abbrev}${Version}' "$name" 2>/dev/null) \
+        || fail "$name is not installed"
+    [[ $actual == "ii $version" ]] \
+        || fail "unexpected state or version for $name: expected 'ii $version', got '$actual'"
+    info "$name $actual"
+}
+
+if [[ ${1:-} == --verify-obs ]]; then
+    [[ -s $DEB_DIR/obs-packages ]] || fail "missing downloaded OBS package versions"
+    while read -r name version; do
+        verify_package "$name" "$version"
+    done < "$DEB_DIR/obs-packages"
+    run_target test -s /usr/lib/firmware/updates/qcom/sm8450/SM8475-Xiaomi-Marble-tplg.bin \
+        || fail "the firmware installer did not activate the audio topology"
+    run_target test -d /usr/share/qcom/hexagonfs \
+        || fail "the firmware installer did not activate the sensor registry"
+    run_target apt-get check
+    exit 0
+fi
+
 command -v dpkg-deb >/dev/null 2>&1 || fail "dpkg-deb is required on the build host"
 
 shopt -s nullglob
@@ -84,6 +110,11 @@ for deb in "${debs[@]}"; do
     version=$(dpkg-deb -f "$deb" Version) || fail "missing Version in $deb"
     arch=$(dpkg-deb -f "$deb" Architecture) || fail "missing Architecture in $deb"
 
+    case "$arch" in
+        arm64|all) ;;
+        *) fail "unsupported architecture '$arch' in $deb; expected arm64 or all" ;;
+    esac
+    dpkg-deb --contents "$deb" >/dev/null || fail "invalid payload in $deb"
     [ -n "$name" ] || fail "empty Package in $deb"
     [ -n "$version" ] || fail "empty Version in $deb"
 
@@ -118,7 +149,7 @@ for name in "${sorted_names[@]}"; do
 done
 
 echo "--- refreshing target APT metadata ---"
-run_target apt-get update
+run_target apt-get --error-on=any update
 
 target_name=$(run_target sh -c '. /etc/os-release 2>/dev/null; printf "%s" "${PRETTY_NAME:-unknown}"' 2>/dev/null || true)
 [ -n "$target_name" ] || target_name=unknown
@@ -135,7 +166,7 @@ else
     libmbim_candidate="(none)"
     if run_target apt-cache show libmbim-glib4 >/dev/null 2>&1; then
         libmbim_candidate=$(run_target apt-cache policy libmbim-glib4 \
-            | awk '/Candidate:/ { print $2; exit }')
+            | awk '/Candidate:/ { print $2 }')
     fi
     { [ -n "$libmbim_candidate" ] && [ "$libmbim_candidate" != "(none)" ] \
         && dpkg --compare-versions "$libmbim_candidate" ge "$LIBMBIM_MIN_VERSION"; } \
@@ -146,6 +177,12 @@ selected=()
 for name in "${install_names[@]}"; do
     case "$name" in
         callaudiod)
+            # Every OBS target supplies compatible WirePlumber, so any
+            # conflict must fail the install. Only probe custom releases.
+            if [[ -s $DEB_DIR/obs-packages ]]; then
+                selected+=("$name")
+                continue
+            fi
             # Desktops install WirePlumber later. Prefer the WirePlumber
             # stack shipped by this release when it is present, so the probe
             # resolves against the versions that will actually be installed.
@@ -188,7 +225,7 @@ echo "--- checking target archive versions ---"
 for name in "${selected[@]}"; do
     if run_target apt-cache show "$name" >/dev/null 2>&1; then
         candidate=$(run_target apt-cache policy "$name" \
-            | awk '/Candidate:/ { print $2; exit }')
+            | awk '/Candidate:/ { print $2 }')
         if [ -n "$candidate" ] && [ "$candidate" != "(none)" ] \
             && dpkg --compare-versions "$candidate" gt "${pkg_version[$name]}"; then
             fail "target archive has $name $candidate, newer than release ${pkg_version[$name]}; refusing a downgrade"
@@ -258,6 +295,9 @@ echo "--- staging DEBs inside the target root ---"
 as_root rm -rf "$stage_host"
 as_root install -d "$stage_host"
 install_args=()
+if [[ -s $DEB_DIR/obs-packages && -z ${pkg_deb[wireplumber]+x} ]]; then
+    install_args+=(wireplumber)
+fi
 if [ -z "${pkg_deb[network-manager]+x}" ]; then
     info "This release has no network-manager DEB. Installing NetworkManager from $target_name."
     install_args+=(network-manager)
@@ -273,15 +313,7 @@ run_target env DEBIAN_FRONTEND=noninteractive apt-get install -y "${install_args
 
 echo "--- verifying installed packages ---"
 for name in "${selected[@]}"; do
-    actual=$(run_target dpkg-query -W -f='${Version}' "$name" 2>/dev/null) \
-        || fail "$name is not installed"
-    status=$(run_target dpkg-query -W -f='${db:Status-Abbrev}' "$name" 2>/dev/null) \
-        || fail "$name has no dpkg state"
-    [ "$actual" = "${pkg_version[$name]}" ] \
-        || fail "version mismatch for $name: expected ${pkg_version[$name]}, got $actual"
-    [ "$status" = "ii " ] \
-        || fail "$name is not fully installed (state: '$status')"
-    info "$name $actual ii"
+    verify_package "$name" "${pkg_version[$name]}"
 done
 
 for required in "${REQUIRED_PACKAGES[@]}"; do
@@ -320,7 +352,7 @@ run_target test -s /boot/efi/extlinux/extlinux.conf \
 
 run_target dpkg-query -W -f='${Package} ${db:Status-Abbrev}\n' \
     | awk '$2 == "ii" { print $1 }' | sort > "$after_file"
-removed=$(comm -23 "$before_file" "$after_file" || true)
+removed=$(comm -23 "$before_file" "$after_file")
 if [ -n "$removed" ]; then
     while IFS= read -r removed_pkg; do
         [ -n "$removed_pkg" ] || continue
@@ -335,7 +367,7 @@ if [ -n "$removed" ]; then
     done <<< "$removed"
 fi
 
-audit_output=$(run_target dpkg --audit 2>&1 || true)
+audit_output=$(run_target dpkg --audit 2>&1) || fail "dpkg --audit failed: $audit_output"
 if [ -n "$audit_output" ]; then
     echo "ERROR: dpkg --audit reported unfinished packages:" >&2
     printf '%s\n' "$audit_output" >&2

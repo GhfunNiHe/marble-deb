@@ -15,9 +15,9 @@
 
 ## Overview
 
-This repository uses **GitHub Actions** to assemble **Debian** or **Ubuntu** arm64 rootfs and ESP images for the **Xiaomi POCO F5 / Redmi Note 12 Turbo (marble, Qualcomm SM7475)**. Both systems share the same device `.deb` packages, partition layout, and flashing procedure; only the distribution and desktop environment differ.
+This repository uses **GitHub Actions** to assemble **Debian** or **Ubuntu** arm64 rootfs and ESP images for the **Xiaomi POCO F5 / Redmi Note 12 Turbo (marble, Qualcomm SM7475)**. Both systems share the partition layout and flashing procedure. Device packages match the selected distribution and suite.
 
-The repository only assembles system images and contains no device source code. The kernel, device-support layer, networking and sensor components, firmware, and other device-specific packages are all obtained as `.deb` files from releases of [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages).
+This repository only assembles images. By default, the workflows download the kernel, device support packages and firmware maintained in [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages) from the openSUSE Build Service (OBS). A temporary APT configuration verifies the repository signature with the project’s public key. The device repository is not added to the image.
 
 Each build produces Android sparse images:
 
@@ -36,6 +36,8 @@ Click **Fork** in the upper-right corner to copy the repository to your GitHub a
 
 Open the **Actions** tab in your fork. If GitHub asks you to enable the workflows, click
 `I understand my workflows, go ahead and enable them`.
+
+For the default OBS source, go to **Settings → Secrets and variables → Actions → Variables → New repository variable** and set `OBS_PROJECT` to the full name of the OBS project publishing the device packages, for example `home:USER:marble-deb-packages`. Replace `USER` with the publisher’s OBS username. To use a GitHub release instead, specify `deb_repo` or `deb_release` when starting the workflow. This skips OBS and requires no repository variable.
 
 ### 2. Run the Build
 
@@ -75,9 +77,9 @@ The following inputs are available when running either workflow through `workflo
 | **image_size** | Initial rootfs image size. `fstab` enables `x-systemd.growfs`, so the filesystem grows to the real partition size on first boot. | a size such as `10G` or `8192M` | `10G` |
 | **esp_size** | ESP image size; must not exceed the device's ESP partition size. | a size such as `128M` or `1G` | `128M` |
 | **root_partition** | GPT partition label containing the rootfs. The value is written to `fstab`, and the kernel package's `postinst` copies it to `root=` in `extlinux.conf`. It must match the actual partition label. | GPT partition label | `linux` |
-| **deb_repo** | GitHub repository that publishes the device `.deb` packages. | `owner/repository` | `GhfunNiHe/marble-deb-packages` |
-| **deb_release** | Release tag from which to download the device `.deb` packages. `latest` means the newest release. | release tag | `latest` |
-| **extra_deb_urls** | External HTTP or HTTPS download URLs for `.deb` packages. Separate URLs with semicolons (`;`) only, without spaces. | `https://example.org/a.deb;https://example.org/b.deb` | empty |
+| **deb_repo** | GitHub repository for device packages. Leave both this and `deb_release` empty to use OBS. Setting either field skips OBS and downloads standalone `.deb` assets only. If only a tag is set, the repository defaults to `GhfunNiHe/marble-deb-packages`. | `owner/repository` | empty |
+| **deb_release** | GitHub release tag. Specifying only the repository or using `latest` selects the `apt` tag. The release must include the device packages and supporting dependencies for the selected suite. | release tag | empty |
+| **extra_deb_urls** | Additional HTTP or HTTPS `.deb` URLs. Works with either package source without switching between them. Separate URLs with semicolons (`;`) only, without spaces. | `https://example.org/a.deb;https://example.org/b.deb` | empty |
 | **publish_release** | Whether to publish a GitHub Release after a successful build. | `true` / `false` | `true` |
 | **extra_packages** | Extra packages to install with the base set. Separate names with semicolons (`;`) only, without spaces. | `git;htop;tmux` | empty |
 | **enable_adbd** | Whether to preinstall and enable early-boot USB ADB debugging (`adbd` over FunctionFS `0x18d1:0x4ee7`). Binds the UDC only in peripheral mode without overriding the Type-C role switch, preserving automatic USB OTG host/peripheral switching. Packaged natively in Debian `trixie`+ and Ubuntu `resolute`+; Ubuntu `noble` (24.04) does not ship `adbd` in its archive (use a newer suite or supply DEBs via `extra_deb_urls`). | `true` / `false` | `false` |
@@ -185,7 +187,7 @@ The ESP partition label must remain `esp`; do not change only `root_partition` w
 
 ## Device Components
 
-All device-specific packages are built and published by [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages). Patch and version details are recorded in each package's `debian/changelog`.
+See [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages) for device package sources and build configuration. Patch and version details are recorded in each package’s `debian/changelog`.
 
 Debian provides the `fprintd` service in its official repositories. Install it with `sudo apt install fprintd`. The marble kernel includes drivers for the FPC 1540 and Goodix 3626 side-mounted sensors.
 
@@ -200,7 +202,7 @@ On an FPC 1540 phone with the marble `libfprint` driver and the `marble-fpc-sens
 | `libssc` | Qualcomm SSC / SLPI sensor communication library. | [DylanVanAssche/libssc](https://codeberg.org/DylanVanAssche/libssc) |
 | `iio-sensor-proxy-ssc` | Exposes SSC sensor data over D-Bus for desktop environments. | [hadess/iio-sensor-proxy](https://gitlab.freedesktop.org/hadess/iio-sensor-proxy) |
 | `libva-v4l2` | VA-API backend providing hardware H.264 / HEVC / VP9 decoding together with the kernel patch. | [FFT-infra/qualcomm-iris-vaapi](https://github.com/FFT-infra/qualcomm-iris-vaapi) |
-| `firmware-redmi-marble` | Firmware for ADSP, SLPI, modem, Adreno, IPA, WCN6855 Wi-Fi / Bluetooth, the sensor registry, and related components. | [iLtanaka/firmware-xiaomi-marble](https://github.com/iLtanaka/firmware-xiaomi-marble) |
+| `firmware-xiaomi-marble-installer` | Downloads and verifies the pinned firmware from GitHub during image creation, installs the firmware and sensor registry, and builds the audio topology. | [GhfunNiHe/firmware-xiaomi-marble](https://github.com/GhfunNiHe/firmware-xiaomi-marble) |
 
 ---
 
@@ -214,7 +216,7 @@ The repository and build process use the following third-party content. All righ
 |---|---|---|
 | `.github/workflows/rootfs-debian.yml` | this repository | MIT |
 | `.github/workflows/rootfs-ubuntu.yml` | this repository | MIT |
-| all device `.deb` packages | releases of [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages) | see each package's `debian/copyright` |
+| all device `.deb` packages | [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages) | see each package’s `debian/copyright` |
 | `libva-v4l2` | [FFT-infra/qualcomm-iris-vaapi](https://github.com/FFT-infra/qualcomm-iris-vaapi) | MIT and LGPL-2.0 |
 | kernel, drivers, and device patches | their respective upstream projects listed above | GPL-2.0-only and others, following upstream |
 | firmware blobs | Qualcomm / Xiaomi, distributed only for the device | proprietary, for running Linux on your own device |

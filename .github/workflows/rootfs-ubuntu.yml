@@ -71,14 +71,14 @@ on:
         default: 'linux'
 
       deb_repo:
-        description: '发布设备 .deb 的仓库 / Repository that publishes the device .debs'
+        description: '设备包 GitHub 仓库（两项留空使用 OBS） / GitHub repo (leave both fields blank for OBS)'
         type: string
-        default: 'GhfunNiHe/marble-deb-packages'
+        default: ''
 
       deb_release:
-        description: '拉取 .deb 的 Release 标签（apt = 滚动归档） / Release tag to pull .debs from (apt = rolling archive)'
+        description: '设备包 Release 标签（填写即跳过 OBS） / GitHub tag (skips OBS; latest = apt)'
         type: string
-        default: 'apt'
+        default: ''
 
       extra_deb_urls:
         description: '外部 DEB 包链接（可选），仅用英文分号 ; 分隔，不加空格 / Extra .deb URLs (optional), semicolons only, no spaces'
@@ -180,7 +180,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             debootstrap dosfstools mtools e2fsprogs util-linux \
-            kmod python3 curl ca-certificates git
+            kmod python3 curl ca-certificates git jq
           echo "✓ Build tools installed"
 
       # ----------------------------------------------------------------
@@ -190,58 +190,11 @@ jobs:
       - name: "Download Device .debs"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          mkdir -p debs
-          REPO="${{ inputs.deb_repo }}"
-          REL="${{ inputs.deb_release }}"
-          if [ "$REL" = "latest" ]; then
-            REL="apt"
-          fi
-          echo "  source: $REPO @ $REL"
-          gh release download "$REL" --repo "$REPO" --pattern '*.deb' --dir debs --clobber
-          echo "  downloaded:"
-          ls -lh debs
-          echo "✓ Device .debs downloaded"
-
-      - name: "Build Noble dependency DEBs"
-        if: ${{ inputs.distro_suite == 'noble' }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential debhelper fakeroot dpkg-dev \
-            bash-completion gobject-introspection gtk-doc-tools help2man \
-            libglib2.0-dev libgirepository1.0-dev meson ninja-build pkgconf \
-            dh-exec gnome-pkg-tools doxygen liblua5.4-dev libpipewire-0.3-dev \
-            libspa-0.2-dev libsystemd-dev systemd-dev dbus python3-lxml
-
-          build_src() {
-            name="$1"; shift
-            builddir=$(mktemp -d "$RUNNER_TEMP/$name.XXXXXXXX")
-            (
-              cd "$builddir"
-              for url in "$@"; do
-                curl -fsSLO "$url"
-              done
-              dsc=$(find . -maxdepth 1 -name '*.dsc' -print -quit)
-              dpkg-source -x "$dsc" src
-              cd src
-              DEB_BUILD_PROFILES=nodoc DEB_BUILD_OPTIONS=nocheck \
-                dpkg-buildpackage -B -us -uc -d
-            )
-            cp "$builddir"/*.deb "$GITHUB_WORKSPACE/debs/"
-            rm -rf "$builddir"
-          }
-
-          build_src libmbim \
-            https://deb.debian.org/debian/pool/main/libm/libmbim/libmbim_1.32.0-1.dsc \
-            https://deb.debian.org/debian/pool/main/libm/libmbim/libmbim_1.32.0.orig.tar.xz \
-            https://deb.debian.org/debian/pool/main/libm/libmbim/libmbim_1.32.0-1.debian.tar.xz
-          build_src wireplumber \
-            https://deb.debian.org/debian/pool/main/w/wireplumber/wireplumber_0.5.12-1~bpo13+1.dsc \
-            https://deb.debian.org/debian/pool/main/w/wireplumber/wireplumber_0.5.12.orig.tar.bz2 \
-            https://deb.debian.org/debian/pool/main/w/wireplumber/wireplumber_0.5.12-1~bpo13+1.debian.tar.xz
-          ls -lh debs/
-          echo "✓ Noble dependency DEBs built"
+          OBS_PROJECT: ${{ vars.OBS_PROJECT }}
+          DEB_REPO: ${{ inputs.deb_repo }}
+          DEB_RELEASE: ${{ inputs.deb_release }}
+          TARGET: ubuntu-${{ inputs.distro_suite }}
+        run: bash .github/scripts/download-device-debs.sh
 
       - name: "Download Extra .debs"
         if: ${{ inputs.extra_deb_urls != '' }}
@@ -256,12 +209,6 @@ jobs:
           done < "$RUNNER_TEMP/extra-deb-urls"
           ls -lh debs
           echo "✓ Extra .debs downloaded"
-
-      - name: "Backport Libcamera (Ubuntu 24.04)"
-        id: libcamera
-        uses: ./.github/actions/libcamera
-        with:
-          target: ubuntu-${{ inputs.distro_suite }}
 
       - name: "Summarize Package Set"
         run: |
@@ -745,6 +692,9 @@ jobs:
 
       - name: "Sanity Check the RootFS"
         run: |
+          if [[ -f debs/obs-packages ]]; then
+            bash .github/scripts/install-device-debs.sh --verify-obs
+          fi
           for p in /sbin/init /etc/fstab /usr/lib/modules /boot/efi; do
             sudo test -e "$ROOTFS_MOUNT$p" || { echo "::error::rootfs missing $p"; exit 1; }
           done
@@ -754,13 +704,6 @@ jobs:
           sudo test -s "$ROOTFS_MOUNT"/usr/share/linux-xiaomi-marble/kernel.release \
             || echo "::warning::kernel.release marker missing"
           echo "✓ RootFS sanity check passed"
-
-      - name: "Verify Libcamera Backport"
-        env:
-          LIBCAMERA_VERSION: ${{ steps.libcamera.outputs.version }}
-        run: |
-          sudo chroot "$ROOTFS_MOUNT" sh -s -- "$LIBCAMERA_VERSION" /var/cache/marble-libcamera < .github/libcamera/verify.sh
-          sudo rm -rf "$ROOTFS_MOUNT/var/cache/marble-libcamera"
 
       - name: "Clean Up"
         run: |

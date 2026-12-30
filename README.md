@@ -15,9 +15,9 @@
 
 ## 项目简介
 
-本项目使用 **GitHub Actions**，为 **小米 POCO F5 / Redmi Note 12 Turbo（marble，高通 SM7475）** 组装 **Debian** 或 **Ubuntu** arm64 的 rootfs 与 ESP 镜像。两套系统使用相同的设备 `.deb`、分区布局与刷机流程，仅发行版与桌面环境不同。
+本项目使用 **GitHub Actions**，为 **小米 POCO F5 / Redmi Note 12 Turbo（marble，高通 SM7475）** 组装 **Debian** 或 **Ubuntu** arm64 的 rootfs 与 ESP 镜像。两套系统共用分区布局和刷机流程，设备包按发行版版本选择。
 
-仓库只负责组装系统镜像，不包含设备源码。内核、设备支持层、网络与传感器组件、固件等全部以 `.deb` 形式从 [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages) 的 Release 获取。
+本仓库只组装镜像。内核、设备支持层和固件等软件包由 [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages) 维护，默认从 openSUSE Build Service（OBS）下载。构建时使用临时 APT 配置和该项目的公钥校验仓库签名，镜像中不保留设备软件源。
 
 构建完成后会生成 Android sparse 镜像：
 
@@ -36,6 +36,8 @@
 
 进入 Fork 后仓库的 **Actions** 页面。如果 GitHub 提示需要启用工作流，点击
 `I understand my workflows, go ahead and enable them`。
+
+默认使用 OBS 时，在 **Settings → Secrets and variables → Actions → Variables → New repository variable** 中添加 `OBS_PROJECT`，值为发布设备包的完整 OBS 项目名，例如 `home:USER:marble-deb-packages`。请将 `USER` 换成实际发布者的用户名。若改用 GitHub Release，在运行时填写 `deb_repo` 或 `deb_release` 即可，无需设置此变量。
 
 ### 2. 运行构建
 
@@ -75,9 +77,9 @@ rootfs 产物中还包含 `SHA256SUMS`，可以在刷机前校验镜像完整性
 | **image_size** | rootfs 镜像的初始大小。`fstab` 配置了 `x-systemd.growfs`，首次启动时会自动扩展到实际分区大小。 | 形如 `10G`、`8192M` 的大小 | `10G` |
 | **esp_size** | ESP 镜像大小，不应超过设备的 ESP 分区大小。 | 形如 `128M`、`1G` 的大小 | `128M` |
 | **root_partition** | rootfs 所在 GPT 分区的标签。该值会写入 `fstab`，并由内核包的 `postinst` 同步到 `extlinux.conf` 的 `root=`。必须与实际分区标签一致。 | GPT 分区标签 | `linux` |
-| **deb_repo** | 发布设备 `.deb` 的 GitHub 仓库。 | `owner/repository` | `GhfunNiHe/marble-deb-packages` |
-| **deb_release** | 拉取设备 `.deb` 的 Release 标签。`latest` 表示最新 Release。 | Release 标签 | `latest` |
-| **extra_deb_urls** | 外部 DEB 包的 HTTP 或 HTTPS 下载链接。多个链接仅用英文分号 `;` 分隔，不加空格。 | `https://example.org/a.deb;https://example.org/b.deb` | 空 |
+| **deb_repo** | 设备包的 GitHub 仓库。与 `deb_release` 都留空时使用 OBS；填写任一项即跳过 OBS，只下载 Release 中单独发布的 `.deb`。只填标签时使用 `GhfunNiHe/marble-deb-packages`。 | `owner/repository` | 空 |
+| **deb_release** | GitHub Release 标签。只填仓库或标签为 `latest` 时使用 `apt`。请确保该 Release 包含目标系统所需的全部设备包及配套依赖。 | Release 标签 | 空 |
+| **extra_deb_urls** | 额外的 HTTP 或 HTTPS `.deb` 链接，适用于两种下载方式，不切换设备包来源。多个链接仅用英文分号 `;` 分隔，不加空格。 | `https://example.org/a.deb;https://example.org/b.deb` | 空 |
 | **publish_release** | 构建成功后是否发布 GitHub Release。 | `true` / `false` | `true` |
 | **extra_packages** | 随基础软件包一起安装的额外软件包。多个包名仅用英文分号 `;` 分隔，不加空格。 | `git;htop;tmux` | 空 |
 | **enable_adbd** | 是否安装并启用早期启动的 USB ADB 调试服务（`adbd`，FunctionFS `0x18d1:0x4ee7`）。仅在 USB 外设模式下绑定 UDC，不写入 Type-C 角色开关，完整保留 USB OTG 主机模式自动切换。Debian `trixie` 及更新版本、Ubuntu `resolute` 及更新版本官方源原生提供 `adbd`；Ubuntu `noble`（24.04）官方源不含该包（需使用更新版本或通过 `extra_deb_urls` 提供）。 | `true` / `false` | `false` |
@@ -185,7 +187,7 @@ ESP 分区标签必须保持为 `esp`，不要只修改 `root_partition` 而忽�
 
 ## 设备组件
 
-所有设备专用软件包均由 [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages) 构建并发布。具体补丁和版本信息记录在各包的 `debian/changelog` 中。
+设备包源码和构建配置见 [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages)。具体补丁和版本信息记录在各包的 `debian/changelog` 中。
 
 Debian 官方软件源提供通用指纹服务 `fprintd`，可用 `sudo apt install fprintd` 安装。项目内核包含 FPC 1540 和 Goodix 3626 的侧键指纹驱动。
 
@@ -200,7 +202,7 @@ Debian 官方软件源提供通用指纹服务 `fprintd`，可用 `sudo apt inst
 | `libssc` | Qualcomm SSC / SLPI 传感器通信库。 | [DylanVanAssche/libssc](https://codeberg.org/DylanVanAssche/libssc) |
 | `iio-sensor-proxy-ssc` | 将 SSC 传感器数据提供给 D-Bus，供桌面读取。 | [hadess/iio-sensor-proxy](https://gitlab.freedesktop.org/hadess/iio-sensor-proxy) |
 | `libva-v4l2` | VA-API 后端，配合内核补丁提供 H.264 / HEVC / VP9 硬件解码。 | [FFT-infra/qualcomm-iris-vaapi](https://github.com/FFT-infra/qualcomm-iris-vaapi) |
-| `firmware-redmi-marble` | ADSP、SLPI、modem、Adreno、IPA、WCN6855 Wi-Fi / Bluetooth 与传感器注册表等固件。 | [iLtanaka/firmware-xiaomi-marble](https://github.com/iLtanaka/firmware-xiaomi-marble) |
+| `firmware-xiaomi-marble-installer` | 生成镜像时从 GitHub 下载并校验指定版本的设备固件，安装固件和传感器注册表，生成音频拓扑。 | [GhfunNiHe/firmware-xiaomi-marble](https://github.com/GhfunNiHe/firmware-xiaomi-marble) |
 
 ---
 
@@ -214,7 +216,7 @@ Debian 官方软件源提供通用指纹服务 `fprintd`，可用 `sudo apt inst
 |---|---|---|
 | `.github/workflows/rootfs-debian.yml` | 本仓库 | MIT |
 | `.github/workflows/rootfs-ubuntu.yml` | 本仓库 | MIT |
-| 全部设备 `.deb` | [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages) 的 Release | 见各包 `debian/copyright` |
+| 全部设备 `.deb` | [GhfunNiHe/marble-deb-packages](https://github.com/GhfunNiHe/marble-deb-packages) | 见各包 `debian/copyright` |
 | `libva-v4l2` | [FFT-infra/qualcomm-iris-vaapi](https://github.com/FFT-infra/qualcomm-iris-vaapi) | MIT and LGPL-2.0 |
 | 内核、驱动与设备补丁 | 见上表各上游项目 | GPL-2.0-only 等，随各自上游 |
 | 固件 blob | 高通 / 小米，仅随设备分发 | 专有，仅用于在自有设备上运行 Linux |

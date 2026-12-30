@@ -71,14 +71,14 @@ on:
         default: 'linux'
 
       deb_repo:
-        description: '发布设备 .deb 的仓库 / Repository that publishes the device .debs'
+        description: '设备包 GitHub 仓库（两项留空使用 OBS） / GitHub repo (leave both fields blank for OBS)'
         type: string
-        default: 'GhfunNiHe/marble-deb-packages'
+        default: ''
 
       deb_release:
-        description: '拉取 .deb 的 Release 标签（apt = 滚动归档） / Release tag to pull .debs from (apt = rolling archive)'
+        description: '设备包 Release 标签（填写即跳过 OBS） / GitHub tag (skips OBS; latest = apt)'
         type: string
-        default: 'apt'
+        default: ''
 
       extra_deb_urls:
         description: '外部 DEB 包链接（可选），仅用英文分号 ; 分隔，不加空格 / Extra .deb URLs (optional), semicolons only, no spaces'
@@ -171,7 +171,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             debootstrap dosfstools mtools e2fsprogs util-linux \
-            kmod python3 curl ca-certificates git
+            kmod python3 curl ca-certificates git jq
           echo "✓ Build tools installed"
 
       # ----------------------------------------------------------------
@@ -181,44 +181,11 @@ jobs:
       - name: "Download Device .debs"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OBS_PROJECT: ${{ vars.OBS_PROJECT }}
           DEB_REPO: ${{ inputs.deb_repo }}
           DEB_RELEASE: ${{ inputs.deb_release }}
-        run: |
-          mkdir -p debs
-          if [ "$DEB_RELEASE" = latest ]; then
-            DEB_RELEASE=apt
-          fi
-          echo "  source: $DEB_REPO @ $DEB_RELEASE"
-          gh release download "$DEB_RELEASE" --repo "$DEB_REPO" --pattern '*.deb' --dir debs --clobber
-          echo "  downloaded:"
-          ls -lh debs
-          echo "✓ Device .debs downloaded"
-
-      - name: "Build Trixie dependency DEBs"
-        if: ${{ inputs.distro_suite == 'trixie' }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential debhelper fakeroot dpkg-dev \
-            dh-exec gnome-pkg-tools doxygen gobject-introspection \
-            libgirepository1.0-dev libglib2.0-dev liblua5.4-dev \
-            libpipewire-0.3-dev libspa-0.2-dev libsystemd-dev \
-            meson ninja-build pkgconf systemd-dev dbus python3-lxml
-
-          builddir=$(mktemp -d "$RUNNER_TEMP/wireplumber.XXXXXXXX")
-          cd "$builddir"
-          for f in \
-            wireplumber_0.5.12-1~bpo13+1.dsc \
-            wireplumber_0.5.12.orig.tar.bz2 \
-            wireplumber_0.5.12-1~bpo13+1.debian.tar.xz; do
-            curl -fsSLO "https://deb.debian.org/debian/pool/main/w/wireplumber/$f"
-          done
-          dpkg-source -x wireplumber_0.5.12-1~bpo13+1.dsc src
-          cd src
-          DEB_BUILD_PROFILES=nodoc DEB_BUILD_OPTIONS=nocheck \
-            dpkg-buildpackage -B -us -uc -d
-          cp ../*.deb "$GITHUB_WORKSPACE/debs/"
-          echo "✓ Trixie dependency DEBs built"
+          TARGET: debian-${{ inputs.distro_suite }}
+        run: bash .github/scripts/download-device-debs.sh
 
       - name: "Download Extra .debs"
         if: ${{ inputs.extra_deb_urls != '' }}
@@ -233,12 +200,6 @@ jobs:
           done < "$RUNNER_TEMP/extra-deb-urls"
           ls -lh debs
           echo "✓ Extra .debs downloaded"
-
-      - name: "Backport Libcamera (Ubuntu 24.04)"
-        id: libcamera
-        uses: ./.github/actions/libcamera
-        with:
-          target: debian-${{ inputs.distro_suite }}
 
       - name: "Summarize Package Set"
         run: |
@@ -722,6 +683,9 @@ jobs:
 
       - name: "Sanity Check the RootFS"
         run: |
+          if [[ -f debs/obs-packages ]]; then
+            bash .github/scripts/install-device-debs.sh --verify-obs
+          fi
           for p in /sbin/init /etc/fstab /usr/lib/modules /boot/efi; do
             sudo test -e "$ROOTFS_MOUNT$p" || { echo "::error::rootfs missing $p"; exit 1; }
           done
@@ -732,13 +696,6 @@ jobs:
           sudo test -s "$ROOTFS_MOUNT"/usr/share/linux-xiaomi-marble/kernel.release \
             || echo "::warning::kernel.release marker missing"
           echo "✓ RootFS sanity check passed"
-
-      - name: "Verify Libcamera Backport"
-        env:
-          LIBCAMERA_VERSION: ${{ steps.libcamera.outputs.version }}
-        run: |
-          sudo chroot "$ROOTFS_MOUNT" sh -s -- "$LIBCAMERA_VERSION" /var/cache/marble-libcamera < .github/libcamera/verify.sh
-          sudo rm -rf "$ROOTFS_MOUNT/var/cache/marble-libcamera"
 
       - name: "Clean Up"
         run: |
