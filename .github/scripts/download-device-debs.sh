@@ -9,24 +9,24 @@ fail() {
 }
 
 default_repo=GhfunNiHe/marble-deb-packages
+obs_base_url='https://download.opensuse.org/repositories/home:/GhfunNiHe:/marble-deb-packages'
 repo=${DEB_REPO:-}
 tag=${DEB_RELEASE:-}
 mkdir -p debs
-rm -f debs/obs-packages
+rm -f debs/obs-packages debs/obs-repo-url debs/obs-release.asc
 if [[ -n $repo || -n $tag ]]; then
     repo=${repo:-$default_repo}
     if [[ -z $tag || $tag == latest ]]; then
-        tag=apt
+        echo "Downloading device packages from $repo @ latest"
+        gh release download --repo "$repo" --dir debs --pattern '*.deb'
+    else
+        echo "Downloading device packages from $repo @ $tag"
+        gh release download --repo "$repo" --dir debs --pattern '*.deb' -- "$tag"
     fi
-    echo "Downloading device packages from $repo @ $tag"
-    gh release download --repo "$repo" --dir debs --pattern '*.deb' -- "$tag"
-    compgen -G 'debs/*.deb' >/dev/null || fail "No device DEBs in $repo @ $tag"
+    compgen -G 'debs/*.deb' >/dev/null || fail "No device DEBs in $repo @ ${tag:-latest}"
     exit 0
 fi
 
-project=${OBS_PROJECT:-}
-[[ -n $project ]] || fail 'Set the OBS_PROJECT Actions variable to the full OBS project name (home:USER:marble-deb-packages), or specify deb_repo or deb_release.'
-[[ $project =~ ^[A-Za-z0-9_][A-Za-z0-9_.+-]*(:[A-Za-z0-9_][A-Za-z0-9_.+-]*)*$ ]] || fail "Invalid OBS_PROJECT: $project"
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 manifest="https://raw.githubusercontent.com/$default_repo/main/.obs/targets.json"
@@ -40,7 +40,7 @@ for name in "${packages[@]}"; do
     [[ $name =~ ^[a-z0-9][a-z0-9+.-]+$ ]] || fail "Invalid package for $TARGET: $name"
 done
 
-url="https://download.opensuse.org/repositories/${project//:/:\/}/$repository/"
+url="$obs_base_url/$repository/"
 echo "Downloading $TARGET device packages from $url"
 # Subprojects can inherit their signing key and have no _pubkey of their own.
 curl -fsSL --proto '=https' --retry 3 -o "$root/obs.asc" "${url}Release.key"
@@ -65,12 +65,15 @@ apt-get --error-on=any update
 # Flat repositories can also index foreign architectures. Allow only arm64/all.
 (cd debs && apt-get download "${packages[@]/%/:arm64}")
 
-# Keep the exact versions for a second check after desktop installation.
+# Keep the exact versions and OBS repo metadata so install-device-debs.sh can
+# persist the signed OBS source into the image and verify it after desktop install.
 for file in debs/*.deb; do
     name=$(dpkg-deb -f "$file" Package)
     version=$(dpkg-deb -f "$file" Version)
     echo "$name $version"
 done > debs/obs-packages
+printf '%s\n' "$url" > debs/obs-repo-url
+cp -- "$root/obs.asc" debs/obs-release.asc
 sort -o "$root/packages" "$root/packages"
 cut -d' ' -f1 debs/obs-packages | sort | diff -u "$root/packages" - \
     || fail "Unexpected or missing OBS packages for $TARGET"

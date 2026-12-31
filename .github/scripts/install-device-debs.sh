@@ -91,6 +91,10 @@ if [[ ${1:-} == --verify-obs ]]; then
         || fail "the firmware installer did not activate the audio topology"
     run_target test -d /usr/share/qcom/hexagonfs \
         || fail "the firmware installer did not activate the sensor registry"
+    run_target test -s /etc/apt/keyrings/marble-obs.asc \
+        || fail "missing persisted OBS keyring /etc/apt/keyrings/marble-obs.asc"
+    run_target test -s /etc/apt/sources.list.d/marble-obs.list \
+        || fail "missing persisted OBS source /etc/apt/sources.list.d/marble-obs.list"
     run_target apt-get check
     exit 0
 fi
@@ -372,6 +376,19 @@ if [ -n "$audit_output" ]; then
     echo "ERROR: dpkg --audit reported unfinished packages:" >&2
     printf '%s\n' "$audit_output" >&2
     exit 1
+fi
+
+if [[ -s $DEB_DIR/obs-repo-url && -s $DEB_DIR/obs-release.asc ]]; then
+    echo "--- persisting OBS APT repository in target root ---"
+    obs_url=$(head -n 1 "$DEB_DIR/obs-repo-url")
+    [[ -n $obs_url ]] || fail "empty $DEB_DIR/obs-repo-url"
+    as_root install -d -m 0755 "${ROOTFS_MOUNT}/etc/apt/keyrings" "${ROOTFS_MOUNT}/etc/apt/sources.list.d"
+    as_root install -m 0644 -- "$DEB_DIR/obs-release.asc" "${ROOTFS_MOUNT}/etc/apt/keyrings/marble-obs.asc"
+    printf 'deb [arch=arm64 signed-by=/etc/apt/keyrings/marble-obs.asc] %s /\n' "$obs_url" \
+        | as_root tee "${ROOTFS_MOUNT}/etc/apt/sources.list.d/marble-obs.list" >/dev/null
+    as_root chmod 0644 "${ROOTFS_MOUNT}/etc/apt/sources.list.d/marble-obs.list"
+    run_target apt-get --error-on=any update
+    info "persisted OBS source: $obs_url"
 fi
 
 run_target apt-get check

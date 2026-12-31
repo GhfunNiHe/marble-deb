@@ -22,7 +22,7 @@ on:
           - KDE Plasma
           - GNOME
           - server
-        default: 'KDE Plasma'
+        default: 'GNOME'
 
       autologin:
         description: '自动登录 / Autologin'
@@ -71,12 +71,12 @@ on:
         default: 'linux'
 
       deb_repo:
-        description: '设备包 GitHub 仓库（两项留空使用 OBS） / GitHub repo (leave both fields blank for OBS)'
+        description: '设备包 GitHub 仓库（两项留空使用内置 OBS 源） / GitHub repo (leave both blank for built-in OBS)'
         type: string
         default: ''
 
       deb_release:
-        description: '设备包 Release 标签（填写即跳过 OBS） / GitHub tag (skips OBS; latest = apt)'
+        description: '设备包 Release 标签（填写即跳过 OBS；留空或 latest 使用最新 Release） / GitHub tag (skips OBS; empty or latest = latest release)'
         type: string
         default: ''
 
@@ -190,7 +190,6 @@ jobs:
       - name: "Download Device .debs"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OBS_PROJECT: ${{ vars.OBS_PROJECT }}
           DEB_REPO: ${{ inputs.deb_repo }}
           DEB_RELEASE: ${{ inputs.deb_release }}
           TARGET: ubuntu-${{ inputs.distro_suite }}
